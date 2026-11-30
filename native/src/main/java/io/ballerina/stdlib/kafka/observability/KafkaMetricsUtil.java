@@ -108,19 +108,21 @@ public class KafkaMetricsUtil {
     public static final String OPERATION_POLL = "poll";
     public static final String OPERATION_COMMIT = "commit";
 
-    private static String instanceUrl;
-    private static boolean instanceUrlResolved;
+    // Resolved once, on first use, and safely published by class initialisation
+    private static final class InstanceUrlHolder {
+        static final String VALUE = resolve();
+
+        private static String resolve() {
+            try {
+                return InetAddress.getLocalHost().getHostName();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+    }
 
     public static String getInstanceUrl() {
-        if (!instanceUrlResolved) {
-            try {
-                instanceUrl = InetAddress.getLocalHost().getHostName();
-            } catch (Exception e) {
-                instanceUrl = null;
-            }
-            instanceUrlResolved = true;
-        }
-        return instanceUrl;
+        return InstanceUrlHolder.VALUE;
     }
 
     /**

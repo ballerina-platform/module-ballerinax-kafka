@@ -65,18 +65,17 @@ public class Commit {
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
         KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
         observer.tagRuntimeCall(environment, null);
-        long startNanos = System.nanoTime();
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.commitSync();
+                // Settled before releasing the consumer, so a poll cannot track records this commit did not cover
+                observer.committed(null);
+                KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, null);
             }
         } catch (KafkaException e) {
-            observer.committed(null, startNanos, e);
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_COMMIT);
             return createKafkaError("Failed to commit offsets: " + e.getMessage());
         }
-        observer.committed(null, startNanos, null);
-        KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, null);
         return null;
     }
 
@@ -101,7 +100,6 @@ public class Commit {
         partitionToMetadataMap.forEach((partition, metadata) -> committedOffsets.put(partition, metadata.offset()));
         KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
         observer.tagRuntimeCall(environment, null);
-        long startNanos = System.nanoTime();
         try {
             synchronized (kafkaConsumer) {
                 // API timeout should given the priority over the default value
@@ -114,11 +112,10 @@ public class Commit {
                 }
             }
         } catch (KafkaException e) {
-            observer.committed(committedOffsets, startNanos, e);
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_COMMIT);
             return createKafkaError("Failed to commit the offset: " + e.getMessage());
         }
-        observer.committed(committedOffsets, startNanos, null);
+        observer.committed(committedOffsets);
         KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, committedOffsets);
         return null;
     }

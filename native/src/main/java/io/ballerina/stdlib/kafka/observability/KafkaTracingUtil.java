@@ -237,9 +237,9 @@ public class KafkaTracingUtil {
         if (!ObserveUtils.isTracingEnabled()) {
             return;
         }
-        Records records = RECORDS.get(consumer);
-        Settlement settlement = records == null ? new Settlement(List.of(), true) : records.settle(committed);
         try {
+            Records records = RECORDS.get(consumer);
+            Settlement settlement = records == null ? new Settlement(List.of(), true) : records.settle(committed);
             ObserverContext observerContext = observedContext(environment);
             BSpan span = spanOf(observerContext);
             if (span == null) {
@@ -272,9 +272,13 @@ public class KafkaTracingUtil {
     // Records at or after the offset go back to Kafka, after a seek or a rebalance, and will be received again.
     public static void releaseRecords(KafkaConsumer<?, ?> consumer, Collection<TopicPartition> partitions,
                                       long offset) {
-        Records records = consumer == null ? null : RECORDS.get(consumer);
-        if (records != null) {
-            records.release(partitions, offset);
+        try {
+            Records records = consumer == null ? null : RECORDS.get(consumer);
+            if (records != null) {
+                records.release(partitions, offset);
+            }
+        } catch (Throwable t) {
+            log.debug("Failed to release tracked Kafka records", t);
         }
     }
 

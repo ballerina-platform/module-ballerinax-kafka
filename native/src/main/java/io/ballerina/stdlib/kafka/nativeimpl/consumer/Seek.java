@@ -34,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 import static io.ballerina.stdlib.kafka.utils.KafkaConstants.ALIAS_OFFSET;
@@ -86,12 +87,17 @@ public class Seek {
         KafkaTracingUtil.traceResourceInvocation(environment, consumerObject);
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
         ArrayList<TopicPartition> partitionList = getTopicPartitionList(topicPartitions, logger);
+        Collection<TopicPartition> released = partitionList;
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.seekToBeginning(partitionList);
+                // Kafka seeks every assigned partition when none are given
+                if (partitionList.isEmpty()) {
+                    released = kafkaConsumer.assignment();
+                }
             }
-            KafkaEventObserver.of(consumerObject).release(partitionList, 0, KafkaMetricsUtil.NONE);
-            KafkaTracingUtil.releaseRecords(kafkaConsumer, partitionList, 0);
+            KafkaEventObserver.of(consumerObject).release(released, 0, KafkaMetricsUtil.NONE);
+            KafkaTracingUtil.releaseRecords(kafkaConsumer, released, 0);
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK_BEG);
             return createKafkaError("Failed to seek the consumer to the beginning: " + e.getMessage());

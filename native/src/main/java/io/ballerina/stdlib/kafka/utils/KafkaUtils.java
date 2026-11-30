@@ -49,6 +49,7 @@ import io.ballerina.stdlib.constraint.Constraints;
 import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
+import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -749,8 +750,10 @@ public class KafkaUtils {
                                         boolean firstRecord, KafkaEventObserver observer, ConsumerRecords records) {
         if (isPayloadError(bError)) {
             if (!autoSeek) {
-                consumer.seek(new TopicPartition(record.topic(), record.partition()), record.offset());
+                TopicPartition partition = new TopicPartition(record.topic(), record.partition());
+                consumer.seek(partition, record.offset());
                 observer.releasedFrom(records, record);
+                KafkaTracingUtil.releaseRecords(consumer, List.of(partition), record.offset());
                 if (firstRecord) {
                     throw bError;
                 }

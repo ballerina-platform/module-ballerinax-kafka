@@ -107,7 +107,7 @@ public class KafkaEventObserver {
     private final Set<TopicPartition> bufferedPartitions = new HashSet<>();
     private final Set<TopicPartition> inflightPartitions = new HashSet<>();
 
-    private KafkaEventObserver(boolean enabled, String type, String bootstrapServers, String consumerGroup) {
+    KafkaEventObserver(boolean enabled, String type, String bootstrapServers, String consumerGroup) {
         this.enabled = enabled;
         this.type = type;
         this.consumerGroup = consumerGroup == null || consumerGroup.isEmpty() ? NONE : consumerGroup;
@@ -271,19 +271,19 @@ public class KafkaEventObserver {
     }
 
     /**
-     * Records a commit made by the application; {@code committed} is {@code null} for a commit of everything.
+     * Records a successful commit made by the application; {@code committed} is {@code null} for a commit of
+     * everything. A failed commit is not recorded here: the consumer keeps its position, so Kafka does not deliver
+     * the records again and they stay in flight until a later commit, a rebalance, a seek or the close.
      */
-    public void committed(Map<TopicPartition, Long> committed, long startNanos, Throwable error) {
+    public void committed(Map<TopicPartition, Long> committed) {
         if (!enabled) {
             return;
         }
         try {
-            String outcome = error == null ? OUTCOME_ACCEPTED : OUTCOME_RELEASED;
-            String reason = error == null ? NONE : REASON_COMMIT_FAILED;
             if (committed == null) {
-                settleAll(outcome, reason);
+                settleAll(OUTCOME_ACCEPTED, NONE);
             } else {
-                settleBelow(committed, outcome, reason);
+                settleBelow(committed, OUTCOME_ACCEPTED, NONE);
             }
         } catch (Throwable t) {
             log.debug("Failed to record a Kafka commit", t);
@@ -511,7 +511,6 @@ public class KafkaEventObserver {
             records.pollFirst();
             settled++;
         }
-        // A failed commit leaves the offsets where they were, so Kafka delivers these records again
         countSettled(partition, outcome, reason, settled);
         reportInflight(partition);
     }
@@ -529,6 +528,14 @@ public class KafkaEventObserver {
                     handedToHandler ? 0 : records.records(partition).size());
             bufferedPartitions.add(partition);
         }
+    }
+
+    synchronized int inflight() {
+        int count = 0;
+        for (ArrayDeque<Long> records : unsettled.values()) {
+            count += records.size();
+        }
+        return count;
     }
 
     private void reportInflight(TopicPartition partition) {
