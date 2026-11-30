@@ -25,7 +25,9 @@ import io.ballerina.runtime.api.values.BArray;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.ObserverContext;
 import io.ballerina.runtime.transactions.TransactionResourceManager;
+import io.ballerina.stdlib.kafka.impl.KafkaTransactionContext;
 import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
@@ -58,6 +60,7 @@ import static io.ballerina.stdlib.kafka.utils.KafkaConstants.TIMESTAMP_FIELD;
 import static io.ballerina.stdlib.kafka.utils.KafkaUtils.createKafkaError;
 import static io.ballerina.stdlib.kafka.utils.ModuleUtils.getModule;
 import static io.ballerina.stdlib.kafka.utils.TransactionUtils.handleTransactions;
+import static io.ballerina.stdlib.kafka.utils.TransactionUtils.transactionContextOf;
 
 /**
  * Native method to send different types of keys and values to kafka broker from ballerina kafka producer.
@@ -68,6 +71,7 @@ public class Send {
         ProducerRecord<?, byte[]> record = getProducerRecord(value, topic, headerList, key, partition, timestamp);
         KafkaTracingUtil.traceResourceInvocation(env, producer, record.topic());
         KafkaEventObserver observer = KafkaEventObserver.of(producer);
+        ObserverContext sendContext = KafkaTracingUtil.injectTraceContext(env, record, observer);
         observer.tagRuntimeCall(env, record.topic());
         final CompletableFuture<Object> balFuture = new CompletableFuture<>();
         KafkaProducer kafkaProducer = (KafkaProducer) producer.getNativeData(NATIVE_PRODUCER);
@@ -75,6 +79,7 @@ public class Send {
         if (TransactionResourceManager.getInstance().isInTransaction()) {
             handleTransactions(producer);
         }
+        KafkaTransactionContext transaction = transactionContextOf(producer);
         Thread.startVirtualThread(() -> {
             long startNanos = System.nanoTime();
             try {
@@ -99,6 +104,8 @@ public class Send {
                         }
                     } else {
                         KafkaMetricsUtil.reportPublish(producer, record.topic(), record.value());
+                        KafkaTracingUtil.tagSendSpan(sendContext, metadata);
+                        linkToTransaction(transaction, sendContext, record.topic());
                         balFuture.complete(null);
                     }
                 });
@@ -126,6 +133,7 @@ public class Send {
         ProducerRecord<?, byte[]> record = getProducerRecord(value, topic, headerList, key, partition, timestamp);
         KafkaTracingUtil.traceResourceInvocation(env, producer, record.topic());
         KafkaEventObserver observer = KafkaEventObserver.of(producer);
+        ObserverContext sendContext = KafkaTracingUtil.injectTraceContext(env, record, observer);
         observer.tagRuntimeCall(env, record.topic());
         final CompletableFuture<Object> balFuture = new CompletableFuture<>();
         KafkaProducer kafkaProducer = (KafkaProducer) producer.getNativeData(NATIVE_PRODUCER);
@@ -133,12 +141,15 @@ public class Send {
         if (TransactionResourceManager.getInstance().isInTransaction()) {
             handleTransactions(producer);
         }
+        KafkaTransactionContext transaction = transactionContextOf(producer);
         Thread.startVirtualThread(() -> {
             long startNanos = System.nanoTime();
             try {
                 Future<RecordMetadata> metadataFuture = kafkaProducer.send(record);
                 RecordMetadata metadata = metadataFuture.get();
                 observer.sendCompleted(record, metadata, null, startNanos, kafkaProducer);
+                KafkaTracingUtil.tagSendSpan(sendContext, metadata);
+                linkToTransaction(transaction, sendContext, record.topic());
                 balFuture.complete(populateRecordMetadata(metadata));
             } catch (Exception e) {
                 observer.sendCompleted(record, null, e instanceof ExecutionException && e.getCause() != null
@@ -197,5 +208,12 @@ public class Send {
             valueMap.put(TIMESTAMP_FIELD, metadata.timestamp());
         }
         return ValueCreator.createRecordValue(getModule(), RECORD_METADATA_TYPE_NAME, valueMap);
+    }
+
+    private static void linkToTransaction(KafkaTransactionContext transaction, ObserverContext sendContext,
+                                          String topic) {
+        if (transaction != null) {
+            transaction.addSpanLinks(sendContext, topic, KafkaTracingUtil.sendLinks(sendContext, topic));
+        }
     }
 }

@@ -162,6 +162,22 @@ public class KafkaEventObserver {
         return this;
     }
 
+    String getType() {
+        return type;
+    }
+
+    String getConsumerGroup() {
+        return consumerGroup;
+    }
+
+    String getServerAddress() {
+        return serverAddress;
+    }
+
+    String getServerPort() {
+        return serverPort;
+    }
+
     private boolean isListener() {
         return TYPE_LISTENER.equals(type);
     }
@@ -473,6 +489,7 @@ public class KafkaEventObserver {
             public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
                 try {
                     partitionsRevoked(partitions);
+                    KafkaTracingUtil.releaseRecords(consumer, partitions, 0);
                 } catch (Throwable t) {
                     log.debug("Failed to record a Kafka rebalance", t);
                 }

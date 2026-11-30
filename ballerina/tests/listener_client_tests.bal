@@ -896,7 +896,7 @@ function testListenerWithConsumerHeaders() returns error? {
     check headersListener.'start();
     runtime:sleep(3);
     check headersListener.gracefulStop();
-    test:assertEquals(receivedHeaders, headers);
+    test:assertEquals(withoutTraceContext(receivedHeaders), headers);
 }
 
 Service messageOrderService = service object {

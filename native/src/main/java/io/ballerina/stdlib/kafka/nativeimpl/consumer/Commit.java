@@ -76,6 +76,7 @@ public class Commit {
             return createKafkaError("Failed to commit offsets: " + e.getMessage());
         }
         observer.committed(null, startNanos, null);
+        KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, null);
         return null;
     }
 
@@ -118,6 +119,7 @@ public class Commit {
             return createKafkaError("Failed to commit the offset: " + e.getMessage());
         }
         observer.committed(committedOffsets, startNanos, null);
+        KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, committedOffsets);
         return null;
     }
 

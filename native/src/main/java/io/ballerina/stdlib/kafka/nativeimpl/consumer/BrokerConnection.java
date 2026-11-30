@@ -96,6 +96,7 @@ public class BrokerConnection {
             }
             KafkaMetricsUtil.reportConsumerClose(consumerObject);
             KafkaEventObserver.of(consumerObject).closed();
+            KafkaTracingUtil.forgetConsumer(kafkaConsumer);
         } catch (KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_CLOSE);
             return createKafkaError("Failed to close the connection from Kafka server: " + e.getMessage());

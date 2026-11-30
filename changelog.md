@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 - Emit the standard `event_*` metrics alongside the existing `kafka_*` metrics
+- Propagate the trace context through record headers
+- Add the standard event-integration tags to Kafka spans
+- Trace transaction commits and rollbacks
+- Link commits, transaction commits and rollbacks to the records they cover
 
 ### Fixed
 - [When receiving a malformed messages Kafka listener execution stops](https://github.com/ballerina-platform/ballerina-library/issues/8403)

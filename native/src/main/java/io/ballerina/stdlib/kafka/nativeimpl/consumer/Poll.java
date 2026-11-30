@@ -164,6 +164,8 @@ public class Poll {
         ConsumerRecords records = kafkaConsumer.poll(duration);
         observer.polled(kafkaConsumer, records, startNanos, null);
         observer.tagRuntimeContext(observerContext, KafkaEventObserver.singleTopic(records));
+        KafkaTracingUtil.traceClientReceive(observerContext, kafkaConsumer, records, observer,
+                getAutoCommitConfig(consumerObject));
         return records;
     }
 

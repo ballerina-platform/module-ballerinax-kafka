@@ -40,6 +40,7 @@ public class KafkaEventObserverContext extends ObserverContext {
 
     static final String TAG_DESTINATION_TEMPLATE = "destination.template";
     static final String TAG_DESTINATION_KIND = "destination.kind";
+    static final String TAG_DESTINATION_NAME = "destination.name";
     static final String TAG_CONSUMER_GROUP = "consumer.group";
     static final String TAG_DESTINATION_PARTITION = "destination.partition";
 
@@ -52,6 +53,12 @@ public class KafkaEventObserverContext extends ObserverContext {
     static final String TAG_LINK_KIND = "link.kind";
     static final String TAG_OPERATION_TYPE = "operation.type";
     static final String TAG_EVENT_BACKFILL = "event.backfill";
+
+    // Event-scoped tags, recorded on spans only
+    static final String TAG_EVENT_SIZE = "event.size";
+    static final String TAG_EVENT_POSITION = "event.position";
+    static final String TAG_EVENT_KEY = "event.key";
+    static final String TAG_EVENT_CREATED = "event.created";
 
     public KafkaEventObserverContext(String type, String serverAddress, String serverPort) {
         addTag(TAG_MODULE, KafkaMetricsUtil.MODULE_KAFKA);
