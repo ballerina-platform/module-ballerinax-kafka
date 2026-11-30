@@ -46,6 +46,7 @@ import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
 import io.ballerina.runtime.api.values.BTypedesc;
 import io.ballerina.stdlib.constraint.Constraints;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import org.apache.kafka.clients.CommonClientConfigs;
@@ -57,6 +58,7 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.consumer.OffsetAndTimestamp;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.Metric;
 import org.apache.kafka.common.MetricName;
 import org.apache.kafka.common.TopicPartition;
@@ -716,6 +718,8 @@ public class KafkaUtils {
                                             KafkaConsumer consumer, boolean autoSeek) {
         BArray consumerRecordsArray = ValueCreator.createArrayValue(TypeCreator.createArrayType(recordType));
         HashMap<String, PartitionOffset> partitionOffsetMap = new HashMap<>();
+        KafkaEventObserver observer = KafkaEventObserver.of(deserializer).once(records);
+        List<ConsumerRecord<?, ?>> handedOver = new ArrayList<>();
         int i = 0;
         for (Object record : records) {
             ConsumerRecord consumerRecord = (ConsumerRecord) record;
@@ -723,10 +727,11 @@ public class KafkaUtils {
                 consumerRecordsArray.append(populateConsumerRecord(deserializer, (ConsumerRecord) record, recordType,
                         validateConstraints, autoSeek));
             } catch (BError bError) {
-                if (handleBError(consumer, (ConsumerRecord) record, autoSeek, bError, i == 0)) {
+                if (handleBError(consumer, (ConsumerRecord) record, autoSeek, bError, i == 0, observer, records)) {
                     break;
                 }
             }
+            handedOver.add(consumerRecord);
             if (autoCommit) {
                 updatePartitionOffsetMap(partitionOffsetMap, consumerRecord,
                         consumerRecord.topic() + "-" + consumerRecord.partition());
@@ -736,20 +741,23 @@ public class KafkaUtils {
         if (readonly) {
             consumerRecordsArray.freezeDirect();
         }
-        commitAndSeekConsumedRecord(consumer, partitionOffsetMap);
+        commitAndSeekConsumedRecord(consumer, partitionOffsetMap, observer, autoCommit, handedOver);
         return consumerRecordsArray;
     }
 
     private static boolean handleBError(KafkaConsumer consumer, ConsumerRecord record, boolean autoSeek, BError bError,
-                                        boolean firstRecord) {
+                                        boolean firstRecord, KafkaEventObserver observer, ConsumerRecords records) {
         if (isPayloadError(bError)) {
             if (!autoSeek) {
                 consumer.seek(new TopicPartition(record.topic(), record.partition()), record.offset());
+                observer.releasedFrom(records, record);
                 if (firstRecord) {
                     throw bError;
                 }
                 return true;
             } else {
+                observer.discarded(record, KafkaMetricsUtil.OUTCOME_SKIPPED,
+                        KafkaMetricsUtil.REASON_VALIDATION_FAILED);
                 bError.printStackTrace();
             }
         } else {
@@ -1098,6 +1106,8 @@ public class KafkaUtils {
         }
         BArray bArray = ValueCreator.createArrayValue(intendedType);
         HashMap<String, PartitionOffset> partitionOffsetMap = new HashMap<>();
+        KafkaEventObserver observer = KafkaEventObserver.of(consumerObject).once(records);
+        List<ConsumerRecord<?, ?>> handedOver = new ArrayList<>();
         Object valueDeserializerType = consumerObject.getNativeData("valueDeserializerType");
         BObject valueDeserializer = (valueDeserializerType != null)
                 ? (BObject) consumerObject.getNativeData("valueDeserializer") : null;
@@ -1114,10 +1124,11 @@ public class KafkaUtils {
                 }
                 bArray.append(value);
             } catch (BError bError) {
-                if (handleBError(consumer, (ConsumerRecord) record, autoSeek, bError, i == 0)) {
+                if (handleBError(consumer, (ConsumerRecord) record, autoSeek, bError, i == 0, observer, records)) {
                     break;
                 }
             }
+            handedOver.add(consumerRecord);
             if (autoCommit) {
                 updatePartitionOffsetMap(partitionOffsetMap, consumerRecord,
                         consumerRecord.topic() + "-" + consumerRecord.partition());
@@ -1127,7 +1138,7 @@ public class KafkaUtils {
         if (type.isReadOnly() || ((ArrayType) type).getElementType().isReadOnly()) {
             bArray.freezeDirect();
         }
-        commitAndSeekConsumedRecord(consumer, partitionOffsetMap);
+        commitAndSeekConsumedRecord(consumer, partitionOffsetMap, observer, autoCommit, handedOver);
         return bArray;
     }
 
@@ -1137,8 +1148,17 @@ public class KafkaUtils {
     }
 
     private static void commitAndSeekConsumedRecord(KafkaConsumer consumer,
-                                                    HashMap<String, PartitionOffset> partitionOffsetMap) {
-        consumer.commitSync(getOffsetsFromMap(partitionOffsetMap));
+                                                    HashMap<String, PartitionOffset> partitionOffsetMap,
+                                                    KafkaEventObserver observer, boolean autoCommit,
+                                                    List<ConsumerRecord<?, ?>> handedOver) {
+        long startNanos = System.nanoTime();
+        try {
+            consumer.commitSync(getOffsetsFromMap(partitionOffsetMap));
+        } catch (KafkaException e) {
+            observer.handedOver(handedOver, autoCommit, startNanos, e);
+            throw e;
+        }
+        observer.handedOver(handedOver, autoCommit, startNanos, null);
         for (PartitionOffset partitionOffset : partitionOffsetMap.values()
                 .toArray(new PartitionOffset[partitionOffsetMap.values().size()])) {
             consumer.seek(partitionOffset.getTopicPartition(), partitionOffset.getOffset() + 1);

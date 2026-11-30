@@ -20,9 +20,16 @@ package io.ballerina.stdlib.kafka.observability;
 
 import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BObject;
+import io.ballerina.runtime.observability.ObservabilityConstants;
 import io.ballerina.runtime.observability.ObserveUtils;
 import io.ballerina.runtime.observability.ObserverContext;
 import io.ballerina.stdlib.kafka.utils.KafkaUtils;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Providing tracing functionality to Kafka.
@@ -30,6 +37,8 @@ import io.ballerina.stdlib.kafka.utils.KafkaUtils;
  * @since 1.2.0
  */
 public class KafkaTracingUtil {
+
+    private static final Logger log = LoggerFactory.getLogger(KafkaTracingUtil.class);
 
     public static void traceResourceInvocation(Environment environment, BObject object, String topic) {
         if (!ObserveUtils.isTracingEnabled()) {
@@ -53,6 +62,29 @@ public class KafkaTracingUtil {
             ObserveUtils.setObserverContextToCurrentFrame(environment, observerContext);
         }
         setTags(observerContext, object);
+    }
+
+    public static Map<String, Object> createStrandProperties(BObject listener, ConsumerRecords<?, ?> records,
+                                                             KafkaEventObserver observer) {
+        if (!ObserveUtils.isObservabilityEnabled()) {
+            return null;
+        }
+        try {
+            ObserverContext observerContext;
+            if (ObserveUtils.isTracingEnabled()) {
+                observerContext = new KafkaObserverContext(KafkaObservabilityConstants.CONTEXT_CONSUMER,
+                        KafkaUtils.getClientId(listener), KafkaUtils.getBootstrapServers(listener));
+            } else {
+                observerContext = new ObserverContext();
+            }
+            observer.tagRuntimeContext(observerContext, KafkaEventObserver.singleTopic(records));
+            Map<String, Object> properties = new HashMap<>();
+            properties.put(ObservabilityConstants.KEY_OBSERVER_CONTEXT, observerContext);
+            return properties;
+        } catch (Throwable t) {
+            log.debug("Failed to create strand properties", t);
+            return null;
+        }
     }
 
     private static void setTags(ObserverContext observerContext, BObject object, String topic) {

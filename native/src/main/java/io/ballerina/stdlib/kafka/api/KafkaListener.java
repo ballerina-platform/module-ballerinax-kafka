@@ -19,6 +19,7 @@
 package io.ballerina.stdlib.kafka.api;
 
 import io.ballerina.stdlib.kafka.impl.KafkaPollCycleFutureListener;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 
@@ -46,5 +47,27 @@ public interface KafkaListener {
      * @param throwable contains the error details of the event.
      */
     void onError(Throwable throwable);
+
+    /**
+     * Called on the polling thread after every poll, including polls that return nothing or fail.
+     *
+     * @param kafkaConsumer consumer on which poll is called upon
+     * @param records       records returned, or {@code null} if the poll failed
+     * @param startNanos    {@link System#nanoTime()} before the poll
+     * @param error         the failure, or {@code null}
+     */
+    default void onPollCompleted(KafkaConsumer kafkaConsumer, ConsumerRecords records, long startNanos,
+                                 Throwable error) {
+    }
+
+    /**
+     * Returns the listener to notify when the consumer group rebalances, or {@code null}.
+     *
+     * @param kafkaConsumer the consumer that rebalances
+     * @return the rebalance listener
+     */
+    default ConsumerRebalanceListener getRebalanceListener(KafkaConsumer kafkaConsumer) {
+        return null;
+    }
 
 }

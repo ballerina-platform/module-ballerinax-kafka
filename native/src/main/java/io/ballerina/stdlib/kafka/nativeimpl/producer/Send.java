@@ -26,6 +26,7 @@ import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
 import io.ballerina.runtime.transactions.TransactionResourceManager;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -42,6 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 
 import static io.ballerina.stdlib.kafka.utils.KafkaConstants.ALIAS_PARTITION;
@@ -65,6 +67,8 @@ public class Send {
                                       BArray headerList, Object key, Object partition, Object timestamp) {
         ProducerRecord<?, byte[]> record = getProducerRecord(value, topic, headerList, key, partition, timestamp);
         KafkaTracingUtil.traceResourceInvocation(env, producer, record.topic());
+        KafkaEventObserver observer = KafkaEventObserver.of(producer);
+        observer.tagRuntimeCall(env, record.topic());
         final CompletableFuture<Object> balFuture = new CompletableFuture<>();
         KafkaProducer kafkaProducer = (KafkaProducer) producer.getNativeData(NATIVE_PRODUCER);
         String bootstrapServers = (String) producer.getNativeData(BOOTSTRAP_SERVERS);
@@ -72,8 +76,10 @@ public class Send {
             handleTransactions(producer);
         }
         Thread.startVirtualThread(() -> {
+            long startNanos = System.nanoTime();
             try {
                 kafkaProducer.send(record, (metadata, e) -> {
+                    observer.sendCompleted(record, metadata, e, startNanos, kafkaProducer);
                     if (Objects.nonNull(e)) {
                         KafkaMetricsUtil.reportProducerError(producer,
                                 KafkaObservabilityConstants.ERROR_TYPE_PUBLISH);
@@ -97,6 +103,7 @@ public class Send {
                     }
                 });
             } catch (IllegalStateException | KafkaException e) {
+                observer.sendCompleted(record, null, e, startNanos, kafkaProducer);
                 KafkaMetricsUtil.reportProducerError(producer, KafkaObservabilityConstants.ERROR_TYPE_PUBLISH);
                 String errorMessage = e.getMessage();
                 // Check if the producer is closed first, before checking server availability
@@ -118,6 +125,8 @@ public class Send {
                                                   BArray headerList, Object key, Object partition, Object timestamp) {
         ProducerRecord<?, byte[]> record = getProducerRecord(value, topic, headerList, key, partition, timestamp);
         KafkaTracingUtil.traceResourceInvocation(env, producer, record.topic());
+        KafkaEventObserver observer = KafkaEventObserver.of(producer);
+        observer.tagRuntimeCall(env, record.topic());
         final CompletableFuture<Object> balFuture = new CompletableFuture<>();
         KafkaProducer kafkaProducer = (KafkaProducer) producer.getNativeData(NATIVE_PRODUCER);
         String bootstrapServers = (String) producer.getNativeData(BOOTSTRAP_SERVERS);
@@ -125,11 +134,15 @@ public class Send {
             handleTransactions(producer);
         }
         Thread.startVirtualThread(() -> {
+            long startNanos = System.nanoTime();
             try {
                 Future<RecordMetadata> metadataFuture = kafkaProducer.send(record);
                 RecordMetadata metadata = metadataFuture.get();
+                observer.sendCompleted(record, metadata, null, startNanos, kafkaProducer);
                 balFuture.complete(populateRecordMetadata(metadata));
             } catch (Exception e) {
+                observer.sendCompleted(record, null, e instanceof ExecutionException && e.getCause() != null
+                        ? e.getCause() : e, startNanos, kafkaProducer);
                 KafkaMetricsUtil.reportProducerError(producer, KafkaObservabilityConstants.ERROR_TYPE_PUBLISH);
                 String errorMessage = e.getMessage();
                 // Check if the producer is closed first, before checking server availability

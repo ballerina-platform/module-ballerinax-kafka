@@ -29,6 +29,9 @@ import io.ballerina.runtime.api.values.BDecimal;
 import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BTypedesc;
+import io.ballerina.runtime.observability.ObserveUtils;
+import io.ballerina.runtime.observability.ObserverContext;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -66,6 +69,7 @@ public class Poll {
 
     public static Object poll(Environment env, BObject consumerObject, BDecimal timeout, BTypedesc bTypedesc) {
         KafkaTracingUtil.traceResourceInvocation(env, consumerObject);
+        ObserverContext observerContext = ObserveUtils.getObserverContextOfCurrentFrame(env);
         CompletableFuture<Object> balFuture = new CompletableFuture<>();
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
         RecordType recordType = getRecordType(bTypedesc);
@@ -79,7 +83,8 @@ public class Poll {
                 BArray consumerRecords;
                 String bootstrapServers = (String) consumerObject.getNativeData(BOOTSTRAP_SERVERS);
                 synchronized (kafkaConsumer) {
-                    ConsumerRecords recordsRetrieved = kafkaConsumer.poll(duration);
+                    ConsumerRecords recordsRetrieved = pollObserved(observerContext, consumerObject, kafkaConsumer,
+                            duration);
                     if (recordsRetrieved.isEmpty() && KafkaUtils.isServerUnavailable(kafkaConsumer)) {
                         KafkaMetricsUtil.reportConsumerError(consumerObject,
                                 KafkaObservabilityConstants.ERROR_TYPE_POLL);
@@ -94,6 +99,8 @@ public class Poll {
                 }
                 balFuture.complete(consumerRecords);
             } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
+                // A client poll is timed by the runtime, so only the link state is recorded here.
+                KafkaEventObserver.of(consumerObject).polled(kafkaConsumer, null, 0, e);
                 KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_POLL);
                 balFuture.complete(createKafkaError("Failed to poll from the Kafka server: " + e.getMessage()));
             } catch (BError e) {
@@ -106,6 +113,7 @@ public class Poll {
 
     public static Object pollPayload(Environment env, BObject consumerObject, BDecimal timeout, BTypedesc bTypedesc) {
         KafkaTracingUtil.traceResourceInvocation(env, consumerObject);
+        ObserverContext observerContext = ObserveUtils.getObserverContextOfCurrentFrame(env);
         CompletableFuture<Object> balFuture = new CompletableFuture<>();
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
         Thread.startVirtualThread(() -> {
@@ -120,7 +128,7 @@ public class Poll {
                 String bootstrapServers = (String) consumerObject.getNativeData(BOOTSTRAP_SERVERS);
                 ConsumerRecords recordsRetrieved;
                 synchronized (kafkaConsumer) {
-                    recordsRetrieved = kafkaConsumer.poll(duration);
+                    recordsRetrieved = pollObserved(observerContext, consumerObject, kafkaConsumer, duration);
                     if (recordsRetrieved.isEmpty() && KafkaUtils.isServerUnavailable(kafkaConsumer)) {
                         KafkaMetricsUtil.reportConsumerError(consumerObject,
                                 KafkaObservabilityConstants.ERROR_TYPE_POLL);
@@ -136,6 +144,8 @@ public class Poll {
                 }
                 balFuture.complete(dataArray);
             } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
+                // A client poll is timed by the runtime, so only the link state is recorded here.
+                KafkaEventObserver.of(consumerObject).polled(kafkaConsumer, null, 0, e);
                 KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_POLL);
                 balFuture.complete(createKafkaError("Failed to poll from the Kafka server: " + e.getMessage()));
             } catch (BError bError) {
@@ -144,6 +154,17 @@ public class Poll {
             }
         });
         return ModuleUtils.getResult(balFuture);
+    }
+
+    // Call while holding the consumer. A failed poll is recorded where the error is handled.
+    private static ConsumerRecords pollObserved(ObserverContext observerContext, BObject consumerObject,
+                                                KafkaConsumer kafkaConsumer, Duration duration) {
+        KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
+        long startNanos = System.nanoTime();
+        ConsumerRecords records = kafkaConsumer.poll(duration);
+        observer.polled(kafkaConsumer, records, startNanos, null);
+        observer.tagRuntimeContext(observerContext, KafkaEventObserver.singleTopic(records));
+        return records;
     }
 
     private static RecordType getRecordType(BTypedesc bTypedesc) {

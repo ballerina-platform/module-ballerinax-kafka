@@ -25,6 +25,7 @@ import io.ballerina.runtime.api.values.BDecimal;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -94,6 +95,7 @@ public class BrokerConnection {
                 }
             }
             KafkaMetricsUtil.reportConsumerClose(consumerObject);
+            KafkaEventObserver.of(consumerObject).closed();
         } catch (KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_CLOSE);
             return createKafkaError("Failed to close the connection from Kafka server: " + e.getMessage());
@@ -136,6 +138,7 @@ public class BrokerConnection {
             consumerObject.addNativeData(VALUE_DESERIALIZER_TYPE, valueDeserializerType);
             consumerObject.addNativeData(KEY_DESERIALIZER, keyDeserializer);
             consumerObject.addNativeData(VALUE_DESERIALIZER, valueDeserializer);
+            KafkaEventObserver.attachToConsumer(consumerObject, consumerProperties);
 
             KafkaMetricsUtil.reportNewConsumer(consumerObject);
         } catch (KafkaException e) {

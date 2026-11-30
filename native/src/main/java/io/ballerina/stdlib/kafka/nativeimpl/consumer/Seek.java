@@ -23,6 +23,7 @@ import io.ballerina.runtime.api.values.BArray;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -33,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.List;
 
 import static io.ballerina.stdlib.kafka.utils.KafkaConstants.ALIAS_OFFSET;
 import static io.ballerina.stdlib.kafka.utils.KafkaConstants.NATIVE_CONSUMER;
@@ -64,6 +66,7 @@ public class Seek {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.seek(topicPartition, offset);
             }
+            KafkaEventObserver.of(consumerObject).release(List.of(topicPartition), offset, KafkaMetricsUtil.NONE);
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK);
             return createKafkaError("Failed to seek the consumer: " + e.getMessage());
@@ -86,6 +89,7 @@ public class Seek {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.seekToBeginning(partitionList);
             }
+            KafkaEventObserver.of(consumerObject).release(partitionList, 0, KafkaMetricsUtil.NONE);
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK_BEG);
             return createKafkaError("Failed to seek the consumer to the beginning: " + e.getMessage());

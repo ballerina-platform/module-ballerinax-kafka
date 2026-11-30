@@ -22,6 +22,7 @@ import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BArray;
 import io.ballerina.runtime.api.values.BDecimal;
 import io.ballerina.runtime.api.values.BObject;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -33,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 
@@ -61,14 +63,19 @@ public class Commit {
     public static Object commit(Environment environment, BObject consumerObject) {
         KafkaTracingUtil.traceResourceInvocation(environment, consumerObject);
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
+        KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
+        observer.tagRuntimeCall(environment, null);
+        long startNanos = System.nanoTime();
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.commitSync();
             }
         } catch (KafkaException e) {
+            observer.committed(null, startNanos, e);
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_COMMIT);
             return createKafkaError("Failed to commit offsets: " + e.getMessage());
         }
+        observer.committed(null, startNanos, null);
         return null;
     }
 
@@ -89,6 +96,11 @@ public class Commit {
         int defaultApiTimeout = getDefaultApiTimeout(consumerProperties);
         int apiTimeout = getIntFromBDecimal(duration, logger, ALIAS_DURATION);
         Map<TopicPartition, OffsetAndMetadata> partitionToMetadataMap = getPartitionToMetadataMap(offsets);
+        Map<TopicPartition, Long> committedOffsets = new HashMap<>();
+        partitionToMetadataMap.forEach((partition, metadata) -> committedOffsets.put(partition, metadata.offset()));
+        KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
+        observer.tagRuntimeCall(environment, null);
+        long startNanos = System.nanoTime();
         try {
             synchronized (kafkaConsumer) {
                 // API timeout should given the priority over the default value
@@ -101,9 +113,11 @@ public class Commit {
                 }
             }
         } catch (KafkaException e) {
+            observer.committed(committedOffsets, startNanos, e);
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_COMMIT);
             return createKafkaError("Failed to commit the offset: " + e.getMessage());
         }
+        observer.committed(committedOffsets, startNanos, null);
         return null;
     }
 

@@ -38,14 +38,18 @@ import io.ballerina.runtime.api.values.BString;
 import io.ballerina.runtime.observability.ObservabilityConstants;
 import io.ballerina.runtime.observability.ObserveUtils;
 import io.ballerina.stdlib.kafka.api.KafkaListener;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaObserverContext;
+import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
 import io.ballerina.stdlib.kafka.utils.KafkaConstants;
 import io.ballerina.stdlib.kafka.utils.KafkaUtils;
 import io.ballerina.stdlib.kafka.utils.ModuleUtils;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.KafkaException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -104,6 +108,23 @@ public class KafkaListenerImpl implements KafkaListener {
      * {@inheritDoc}
      */
     @Override
+    public void onPollCompleted(KafkaConsumer kafkaConsumer, ConsumerRecords records, long startNanos,
+                                Throwable error) {
+        KafkaEventObserver.of(listener).polled(kafkaConsumer, records, startNanos, error);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public ConsumerRebalanceListener getRebalanceListener(KafkaConsumer kafkaConsumer) {
+        return KafkaEventObserver.of(listener).rebalanceListener(kafkaConsumer);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
     public void onError(Throwable t) {
         KafkaMetricsUtil.reportConsumerError(listener, KafkaObservabilityConstants.ERROR_TYPE_MSG_RECEIVED);
         Optional<MethodType> onErrorMethod = getOnErrorMethod(service);
@@ -117,16 +138,26 @@ public class KafkaListenerImpl implements KafkaListener {
     private void executeResource(BObject listener, KafkaPollCycleFutureListener consumer, ConsumerRecords records) {
         KafkaConsumer kafkaConsumer = (KafkaConsumer) listener.getNativeData(NATIVE_CONSUMER);
         ObjectType serviceType = (ObjectType) TypeUtils.getReferredType(TypeUtils.getType(service));
+        KafkaEventObserver observer = KafkaEventObserver.of(listener);
         Thread.startVirtualThread(() -> {
-            Map<String, Object> properties = null;
-            if (ObserveUtils.isTracingEnabled()) {
-                properties = getNewObserverContextInProperties(listener);
-            }
+            Map<String, Object> properties = KafkaTracingUtil.createStrandProperties(listener, records, observer);
             try {
                 boolean isIsolated = serviceType.isIsolated() && serviceType.isIsolated(KAFKA_RESOURCE_ON_RECORD);
                 StrandMetadata metadata = new StrandMetadata(isIsolated, properties);
-                Object result = env.getRuntime().callMethod(service, KAFKA_RESOURCE_ON_RECORD, metadata,
-                            getResourceParameters(service, this.listener, records, kafkaConsumer));
+                // The runtime times the handler, not the binding before it
+                long bindingStartNanos = System.nanoTime();
+                Object[] parameters;
+                try {
+                    parameters = getResourceParameters(service, this.listener, records, kafkaConsumer);
+                } catch (BError bindingError) {
+                    observer.bound(records, bindingStartNanos, bindingError);
+                    throw bindingError;
+                } catch (KafkaException commitError) {
+                    observer.bound(records, bindingStartNanos, commitError);
+                    throw commitError;
+                }
+                observer.bound(records, bindingStartNanos, null);
+                Object result = env.getRuntime().callMethod(service, KAFKA_RESOURCE_ON_RECORD, metadata, parameters);
                 consumer.notifySuccess(result);
             } catch (BError bError) {
                 consumer.notifyFailure(bError);
@@ -245,6 +276,7 @@ public class KafkaListenerImpl implements KafkaListener {
         Properties consumerProperties = (Properties) listener.getNativeData(NATIVE_CONSUMER_CONFIG);
         caller.addNativeData(NATIVE_CONSUMER, consumer);
         caller.addNativeData(NATIVE_CONSUMER_CONFIG, consumerProperties);
+        caller.addNativeData(KafkaEventObserver.NATIVE_DATA_KEY, KafkaEventObserver.of(listener));
         return caller;
     }
 
