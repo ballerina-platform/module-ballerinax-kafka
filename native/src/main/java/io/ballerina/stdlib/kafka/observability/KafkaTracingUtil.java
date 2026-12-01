@@ -452,8 +452,8 @@ public class KafkaTracingUtil {
     static final class Records {
 
         private final Map<TopicPartition, TreeMap<Long, Received>> partitions = new HashMap<>();
-        // Highest dropped offset per partition, until a commit covers it.
-        private final Map<TopicPartition, Long> droppedUpTo = new HashMap<>();
+        // Dropped offsets per partition that no commit has covered yet.
+        private final Map<TopicPartition, Dropped> dropped = new HashMap<>();
         private int size = 0;
 
         synchronized void track(TopicPartition partition, long offset, Received received) {
@@ -467,9 +467,9 @@ public class KafkaTracingUtil {
                         largest = entry;
                     }
                 }
-                Map.Entry<Long, Received> dropped = largest.getValue().pollFirstEntry();
+                long lowest = largest.getValue().pollFirstEntry().getKey();
                 size--;
-                droppedUpTo.merge(largest.getKey(), dropped.getKey(), Math::max);
+                dropped.merge(largest.getKey(), new Dropped(lowest, lowest), Dropped::merge);
             }
         }
 
@@ -483,17 +483,21 @@ public class KafkaTracingUtil {
                 for (TopicPartition partition : partitions.keySet()) {
                     upTo.put(partition, Long.MAX_VALUE);
                 }
-                for (TopicPartition partition : droppedUpTo.keySet()) {
+                for (TopicPartition partition : dropped.keySet()) {
                     upTo.putIfAbsent(partition, Long.MAX_VALUE);
                 }
             }
             for (Map.Entry<TopicPartition, Long> entry : upTo.entrySet()) {
                 TopicPartition partition = entry.getKey();
                 long offset = entry.getValue();
-                Long dropped = droppedUpTo.get(partition);
-                if (dropped != null && dropped < offset) {
+                Dropped uncovered = dropped.get(partition);
+                if (uncovered != null && uncovered.from() < offset) {
                     complete = false;
-                    droppedUpTo.remove(partition);
+                    if (uncovered.to() < offset) {
+                        dropped.remove(partition);
+                    } else {
+                        dropped.put(partition, new Dropped(offset, uncovered.to()));
+                    }
                 }
                 TreeMap<Long, Received> received = partitions.get(partition);
                 if (received == null) {
@@ -513,7 +517,7 @@ public class KafkaTracingUtil {
         synchronized void release(Collection<TopicPartition> released, long offset) {
             for (TopicPartition partition : released) {
                 if (offset == 0) {
-                    droppedUpTo.remove(partition);
+                    dropped.remove(partition);
                 }
                 TreeMap<Long, Received> received = partitions.get(partition);
                 if (received == null) {
@@ -530,6 +534,14 @@ public class KafkaTracingUtil {
 
         synchronized int size() {
             return size;
+        }
+
+        // Lowest and highest dropped offsets not yet covered; the lowest can only be bounded after a partial commit.
+        private record Dropped(long from, long to) {
+
+            Dropped merge(Dropped other) {
+                return new Dropped(Math.min(from, other.from), Math.max(to, other.to));
+            }
         }
     }
 }

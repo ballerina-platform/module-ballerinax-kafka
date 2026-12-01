@@ -81,6 +81,31 @@ public class KafkaRecordTrackingTest {
     }
 
     @Test
+    public void testEachCommitCoveringPartOfTheDroppedRecordsIsIncomplete() {
+        KafkaTracingUtil.Records records = new KafkaTracingUtil.Records();
+        for (long offset = 0; offset <= LIMIT + 1; offset++) {
+            records.track(ORDERS_0, offset, received(HANDLER_SPAN));
+        }
+
+        Assert.assertFalse(records.settle(Map.of(ORDERS_0, 1L)).complete());
+        Assert.assertFalse(records.settle(Map.of(ORDERS_0, 2L)).complete());
+        Assert.assertTrue(records.settle(Map.of(ORDERS_0, 3L)).complete());
+    }
+
+    @Test
+    public void testCommitBelowTheDroppedRecordsIsComplete() {
+        KafkaTracingUtil.Records records = new KafkaTracingUtil.Records();
+        for (long offset = 5; offset <= LIMIT + 6; offset++) {
+            records.track(ORDERS_0, offset, received(HANDLER_SPAN));
+        }
+
+        Assert.assertTrue(records.settle(Map.of(ORDERS_0, 5L)).complete());
+        Assert.assertFalse(records.settle(Map.of(ORDERS_0, 6L)).complete());
+        Assert.assertFalse(records.settle(Map.of(ORDERS_0, 7L)).complete());
+        Assert.assertTrue(records.settle(Map.of(ORDERS_0, 8L)).complete());
+    }
+
+    @Test
     public void testSeekReleasesRecordsAtAndAfterTheOffset() {
         KafkaTracingUtil.Records records = new KafkaTracingUtil.Records();
         for (long offset = 0; offset < 5; offset++) {

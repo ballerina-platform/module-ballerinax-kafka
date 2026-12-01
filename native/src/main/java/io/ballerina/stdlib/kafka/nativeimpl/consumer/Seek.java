@@ -66,9 +66,9 @@ public class Seek {
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.seek(topicPartition, offset);
+                KafkaEventObserver.of(consumerObject).release(List.of(topicPartition), offset, KafkaMetricsUtil.NONE);
+                KafkaTracingUtil.releaseRecords(kafkaConsumer, List.of(topicPartition), offset);
             }
-            KafkaEventObserver.of(consumerObject).release(List.of(topicPartition), offset, KafkaMetricsUtil.NONE);
-            KafkaTracingUtil.releaseRecords(kafkaConsumer, List.of(topicPartition), offset);
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK);
             return createKafkaError("Failed to seek the consumer: " + e.getMessage());
@@ -95,9 +95,9 @@ public class Seek {
                 if (partitionList.isEmpty()) {
                     released = kafkaConsumer.assignment();
                 }
+                KafkaEventObserver.of(consumerObject).release(released, 0, KafkaMetricsUtil.NONE);
+                KafkaTracingUtil.releaseRecords(kafkaConsumer, released, 0);
             }
-            KafkaEventObserver.of(consumerObject).release(released, 0, KafkaMetricsUtil.NONE);
-            KafkaTracingUtil.releaseRecords(kafkaConsumer, released, 0);
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK_BEG);
             return createKafkaError("Failed to seek the consumer to the beginning: " + e.getMessage());
