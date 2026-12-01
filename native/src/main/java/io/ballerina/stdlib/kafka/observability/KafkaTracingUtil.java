@@ -514,10 +514,17 @@ public class KafkaTracingUtil {
             return new Settlement(settled, complete);
         }
 
+        // Records at or after the offset will be received again, so they no longer belong to a commit; dropped
+        // offsets below it still do.
         synchronized void release(Collection<TopicPartition> released, long offset) {
             for (TopicPartition partition : released) {
-                if (offset == 0) {
-                    dropped.remove(partition);
+                Dropped uncovered = dropped.get(partition);
+                if (uncovered != null && uncovered.to() >= offset) {
+                    if (uncovered.from() >= offset) {
+                        dropped.remove(partition);
+                    } else {
+                        dropped.put(partition, new Dropped(uncovered.from(), offset - 1));
+                    }
                 }
                 TreeMap<Long, Received> received = partitions.get(partition);
                 if (received == null) {

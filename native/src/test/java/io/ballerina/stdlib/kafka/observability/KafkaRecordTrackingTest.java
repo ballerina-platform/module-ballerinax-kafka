@@ -118,6 +118,46 @@ public class KafkaRecordTrackingTest {
         Assert.assertEquals(records.settle(null).size(), 2);
     }
 
+    @Test
+    public void testSeekToADroppedRecordForgetsTheDroppedRecordsFromThere() {
+        KafkaTracingUtil.Records records = new KafkaTracingUtil.Records();
+        // Offsets 5 and 6 are dropped at the limit.
+        for (long offset = 5; offset <= LIMIT + 6; offset++) {
+            records.track(ORDERS_0, offset, received(HANDLER_SPAN));
+        }
+
+        records.release(List.of(ORDERS_0), 5);
+
+        Assert.assertTrue(records.settle(Map.of(ORDERS_0, 7L)).complete());
+    }
+
+    @Test
+    public void testSeekAfterTheDroppedRecordsKeepsThem() {
+        KafkaTracingUtil.Records records = new KafkaTracingUtil.Records();
+        // Offsets 5 and 6 are dropped at the limit.
+        for (long offset = 5; offset <= LIMIT + 6; offset++) {
+            records.track(ORDERS_0, offset, received(HANDLER_SPAN));
+        }
+
+        records.release(List.of(ORDERS_0), 7);
+
+        Assert.assertFalse(records.settle(Map.of(ORDERS_0, 7L)).complete());
+    }
+
+    @Test
+    public void testSeekBetweenTheDroppedRecordsKeepsTheOnesBelow() {
+        KafkaTracingUtil.Records records = new KafkaTracingUtil.Records();
+        // Offsets 5 and 6 are dropped at the limit.
+        for (long offset = 5; offset <= LIMIT + 6; offset++) {
+            records.track(ORDERS_0, offset, received(HANDLER_SPAN));
+        }
+
+        records.release(List.of(ORDERS_0), 6);
+
+        Assert.assertFalse(records.settle(Map.of(ORDERS_0, 6L)).complete());
+        Assert.assertTrue(records.settle(Map.of(ORDERS_0, 7L)).complete());
+    }
+
     private static KafkaTracingUtil.Received received(String traceParent) {
         return new KafkaTracingUtil.Received(Map.of("traceparent", traceParent), "orders");
     }
