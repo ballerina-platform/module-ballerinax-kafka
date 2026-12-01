@@ -22,6 +22,7 @@ import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BArray;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -61,7 +62,8 @@ public class SubscriptionHandler {
         consumerObject.addNativeData("topics", topicsList);
         try {
             synchronized (kafkaConsumer) {
-                kafkaConsumer.subscribe(topicsList);
+                kafkaConsumer.subscribe(topicsList,
+                        KafkaEventObserver.of(consumerObject).rebalanceListener(kafkaConsumer));
             }
             Set<String> subscribedTopics = kafkaConsumer.subscription();
             KafkaMetricsUtil.reportBulkSubscription(consumerObject, subscribedTopics);
@@ -87,7 +89,8 @@ public class SubscriptionHandler {
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
         try {
             synchronized (kafkaConsumer) {
-                kafkaConsumer.subscribe(Pattern.compile(topicRegex.getValue()));
+                kafkaConsumer.subscribe(Pattern.compile(topicRegex.getValue()),
+                        KafkaEventObserver.of(consumerObject).rebalanceListener(kafkaConsumer));
             }
             // TODO: This sometimes not updating since Kafka not updates the subscription tight away
             Set<String> topicsList = kafkaConsumer.subscription();

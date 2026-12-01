@@ -22,6 +22,7 @@ import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.transactions.TransactionLocalContext;
 import io.ballerina.runtime.transactions.TransactionResourceManager;
 import io.ballerina.stdlib.kafka.impl.KafkaTransactionContext;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import org.apache.kafka.clients.producer.KafkaProducer;
 
 import java.util.Objects;
@@ -52,9 +53,17 @@ public class TransactionUtils {
         // Do nothing if this is non-transactional producer.
     }
 
+    // The transaction context of a producer in a transaction, or null.
+    public static KafkaTransactionContext transactionContextOf(BObject producer) {
+        if (!TransactionResourceManager.getInstance().isInTransaction()) {
+            return null;
+        }
+        return (KafkaTransactionContext) producer.getNativeData(TRANSACTION_CONTEXT);
+    }
+
     public static KafkaTransactionContext createKafkaTransactionContext(BObject producer) {
         KafkaProducer kafkaProducer = (KafkaProducer) producer.getNativeData(NATIVE_PRODUCER);
-        return new KafkaTransactionContext(kafkaProducer);
+        return new KafkaTransactionContext(kafkaProducer, () -> KafkaEventObserver.of(producer));
     }
 
     public static void registerKafkaTransactionContext(TransactionResourceManager trxResourceManager,

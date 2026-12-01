@@ -23,6 +23,7 @@ import io.ballerina.runtime.api.values.BArray;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -33,6 +34,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 
 import static io.ballerina.stdlib.kafka.utils.KafkaConstants.ALIAS_OFFSET;
 import static io.ballerina.stdlib.kafka.utils.KafkaConstants.NATIVE_CONSUMER;
@@ -63,6 +66,8 @@ public class Seek {
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.seek(topicPartition, offset);
+                KafkaEventObserver.of(consumerObject).release(List.of(topicPartition), offset, KafkaMetricsUtil.NONE);
+                KafkaTracingUtil.releaseRecords(kafkaConsumer, List.of(topicPartition), offset);
             }
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK);
@@ -82,9 +87,16 @@ public class Seek {
         KafkaTracingUtil.traceResourceInvocation(environment, consumerObject);
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
         ArrayList<TopicPartition> partitionList = getTopicPartitionList(topicPartitions, logger);
+        Collection<TopicPartition> released = partitionList;
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.seekToBeginning(partitionList);
+                // Kafka seeks every assigned partition when none are given
+                if (partitionList.isEmpty()) {
+                    released = kafkaConsumer.assignment();
+                }
+                KafkaEventObserver.of(consumerObject).release(released, 0, KafkaMetricsUtil.NONE);
+                KafkaTracingUtil.releaseRecords(kafkaConsumer, released, 0);
             }
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_SEEK_BEG);

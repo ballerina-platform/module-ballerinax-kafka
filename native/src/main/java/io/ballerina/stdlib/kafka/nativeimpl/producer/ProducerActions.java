@@ -27,6 +27,7 @@ import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
 import io.ballerina.runtime.transactions.TransactionResourceManager;
 import io.ballerina.stdlib.kafka.impl.KafkaTransactionContext;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -78,6 +79,8 @@ public class ProducerActions {
             } else {
                 createKafkaProducer(producerProperties, producerObject);
             }
+            KafkaEventObserver.attachToProducer(producerObject,
+                    producerProperties.getProperty(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG));
         } catch (IllegalStateException | KafkaException e) {
             KafkaMetricsUtil.reportProducerError(producerObject,
                                                  KafkaObservabilityConstants.ERROR_TYPE_CONNECTION);
@@ -98,6 +101,7 @@ public class ProducerActions {
         try {
             kafkaProducer.close();
             KafkaMetricsUtil.reportProducerClose(producerObject);
+            KafkaEventObserver.of(producerObject).linkClosed();
         } catch (KafkaException e) {
             KafkaMetricsUtil.reportProducerError(producerObject, KafkaObservabilityConstants.ERROR_TYPE_CLOSE);
             return createKafkaError("Failed to close the Kafka producer: " + e.getMessage());
