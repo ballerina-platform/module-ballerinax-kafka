@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## Unreleased
 
+### Changed
+- Bump `ballerinax/confluent.cregistry` to 0.5.0 and `ballerinax/confluent.cavroserdes` to 1.1.0, which are built with Swan Lake Update 12, so that builds no longer warn about transitive dependencies published with an older distribution ([#9974](https://github.com/ballerina-platform/ballerina-library/issues/9974))
+
 ### Fixed
 - [When receiving a malformed messages Kafka listener execution stops](https://github.com/ballerina-platform/ballerina-library/issues/8403)
 
