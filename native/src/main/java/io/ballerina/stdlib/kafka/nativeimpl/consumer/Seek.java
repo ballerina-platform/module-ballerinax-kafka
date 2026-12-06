@@ -118,6 +118,8 @@ public class Seek {
         ArrayList<TopicPartition> partitionList = getTopicPartitionList(topicPartitions, logger);
         try {
             synchronized (kafkaConsumer) {
+                // Unlike a seek back, this delivers no record again, so the records handed out stay in flight
+                // until a commit covers them
                 kafkaConsumer.seekToEnd(partitionList);
             }
         } catch (IllegalStateException | IllegalArgumentException | KafkaException e) {

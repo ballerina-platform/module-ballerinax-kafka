@@ -38,12 +38,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -101,8 +98,8 @@ public class KafkaEventObserver {
     private LinkState linkState = LinkState.NEW;
     private WeakReference<ConsumerRecords<?, ?>> lastHandedOver = new WeakReference<>(null);
 
-    // Offset of each record handed to the application and not yet committed, per partition
-    private final Map<TopicPartition, ArrayDeque<Long>> unsettled = new HashMap<>();
+    // Records handed to the application and not yet committed
+    private final KafkaInflightRecords unsettled = new KafkaInflightRecords();
     // Partitions with an event_inprogress series, so a rebalance can remove them
     private final Set<TopicPartition> bufferedPartitions = new HashSet<>();
     private final Set<TopicPartition> inflightPartitions = new HashSet<>();
@@ -155,6 +152,8 @@ public class KafkaEventObserver {
         if (!enabled) {
             return this;
         }
+        // Compared by identity. Kafka returns one shared instance for every empty poll, so a second empty poll gets
+        // the observer that records nothing, which is harmless: there is nothing to record.
         if (lastHandedOver.get() == records) {
             return new KafkaEventObserver(false, type, null, null);
         }
@@ -340,13 +339,17 @@ public class KafkaEventObserver {
     }
 
     /**
-     * Records the consumer being closed. Records handed out but never committed go back to the broker.
+     * Records the consumer being closed. Records handed out but never committed go back to the broker, and the
+     * in-progress series of the consumer's partitions are removed.
      */
     public synchronized void closed() {
         if (!enabled) {
             return;
         }
-        release(new ArrayList<>(unsettled.keySet()), 0, NONE);
+        release(unsettled.partitions(), 0, NONE);
+        Set<TopicPartition> partitions = new HashSet<>(bufferedPartitions);
+        partitions.addAll(inflightPartitions);
+        forget(partitions);
         linkClosed();
     }
 
@@ -410,7 +413,7 @@ public class KafkaEventObserver {
             return;
         }
         TopicPartition partition = new TopicPartition(record.topic(), record.partition());
-        unsettled.computeIfAbsent(partition, p -> new ArrayDeque<>()).add(record.offset());
+        unsettled.add(partition, record.offset());
         reportInflight(partition);
     }
 
@@ -421,7 +424,7 @@ public class KafkaEventObserver {
         if (!enabled) {
             return;
         }
-        for (TopicPartition partition : new ArrayList<>(unsettled.keySet())) {
+        for (TopicPartition partition : unsettled.partitions()) {
             settleBelow(partition, Long.MAX_VALUE, outcome, reason);
         }
     }
@@ -446,16 +449,10 @@ public class KafkaEventObserver {
             return;
         }
         for (TopicPartition partition : partitions) {
-            ArrayDeque<Long> records = unsettled.get(partition);
-            if (records == null) {
+            if (!unsettled.contains(partition)) {
                 continue;
             }
-            int released = 0;
-            Iterator<Long> iterator = records.descendingIterator();
-            while (iterator.hasNext() && iterator.next() >= offset) {
-                iterator.remove();
-                released++;
-            }
+            int released = unsettled.release(partition, offset);
             countSettled(partition, OUTCOME_RELEASED, reason, released);
             reportInflight(partition);
         }
@@ -469,6 +466,11 @@ public class KafkaEventObserver {
             return;
         }
         release(partitions, 0, REASON_LOCK_LOST);
+        forget(partitions);
+    }
+
+    // Stops tracking the partitions and removes their in-progress series
+    private void forget(Collection<TopicPartition> partitions) {
         for (TopicPartition partition : partitions) {
             unsettled.remove(partition);
             if (bufferedPartitions.remove(partition)) {
@@ -502,15 +504,10 @@ public class KafkaEventObserver {
     }
 
     private void settleBelow(TopicPartition partition, long offset, String outcome, String reason) {
-        ArrayDeque<Long> records = unsettled.get(partition);
-        if (records == null) {
+        if (!unsettled.contains(partition)) {
             return;
         }
-        int settled = 0;
-        while (!records.isEmpty() && records.peekFirst() < offset) {
-            records.pollFirst();
-            settled++;
-        }
+        int settled = unsettled.settleBelow(partition, offset);
         countSettled(partition, outcome, reason, settled);
         reportInflight(partition);
     }
@@ -523,6 +520,10 @@ public class KafkaEventObserver {
     // A listener hands one poll at a time to its handler, so the buffer is the poll's records per partition until
     // binding starts handing them over
     private synchronized void reportBuffered(ConsumerRecords<?, ?> records, boolean handedToHandler) {
+        // A binding that finishes after the close would register the series again
+        if (linkState == LinkState.CLOSED) {
+            return;
+        }
         for (TopicPartition partition : records.partitions()) {
             KafkaMetricsUtil.reportInProgress(partitionContext(partition), INPROGRESS_BUFFERED,
                     handedToHandler ? 0 : records.records(partition).size());
@@ -531,17 +532,12 @@ public class KafkaEventObserver {
     }
 
     synchronized int inflight() {
-        int count = 0;
-        for (ArrayDeque<Long> records : unsettled.values()) {
-            count += records.size();
-        }
-        return count;
+        return unsettled.size();
     }
 
     private void reportInflight(TopicPartition partition) {
-        ArrayDeque<Long> records = unsettled.get(partition);
         KafkaMetricsUtil.reportInProgress(partitionContext(partition), INPROGRESS_INFLIGHT,
-                records == null ? 0 : records.size());
+                unsettled.size(partition));
         inflightPartitions.add(partition);
     }
 

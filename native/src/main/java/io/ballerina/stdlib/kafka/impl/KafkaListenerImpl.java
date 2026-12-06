@@ -49,7 +49,6 @@ import io.ballerina.stdlib.kafka.utils.ModuleUtils;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
-import org.apache.kafka.common.KafkaException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -147,16 +146,16 @@ public class KafkaListenerImpl implements KafkaListener {
                 // The runtime times the handler, not the binding before it
                 long bindingStartNanos = System.nanoTime();
                 Object[] parameters;
+                Throwable bindingError = null;
                 try {
                     parameters = getResourceParameters(service, this.listener, records, kafkaConsumer);
-                } catch (BError bindingError) {
+                } catch (Throwable t) {
+                    bindingError = t;
+                    throw t;
+                } finally {
+                    // Whatever the outcome, the records have left the buffer
                     observer.bound(records, bindingStartNanos, bindingError);
-                    throw bindingError;
-                } catch (KafkaException commitError) {
-                    observer.bound(records, bindingStartNanos, commitError);
-                    throw commitError;
                 }
-                observer.bound(records, bindingStartNanos, null);
                 Object result = env.getRuntime().callMethod(service, KAFKA_RESOURCE_ON_RECORD, metadata, parameters);
                 consumer.notifySuccess(result);
             } catch (BError bError) {

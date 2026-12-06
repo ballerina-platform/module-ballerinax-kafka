@@ -724,6 +724,7 @@ public class KafkaUtils {
         int i = 0;
         for (Object record : records) {
             ConsumerRecord consumerRecord = (ConsumerRecord) record;
+            boolean bound = true;
             try {
                 consumerRecordsArray.append(populateConsumerRecord(deserializer, (ConsumerRecord) record, recordType,
                         validateConstraints, autoSeek));
@@ -731,8 +732,12 @@ public class KafkaUtils {
                 if (handleBError(consumer, (ConsumerRecord) record, autoSeek, bError, i == 0, observer, records)) {
                     break;
                 }
+                // Skipped: the record is not in the result, so it is not handed over
+                bound = false;
             }
-            handedOver.add(consumerRecord);
+            if (bound) {
+                handedOver.add(consumerRecord);
+            }
             if (autoCommit) {
                 updatePartitionOffsetMap(partitionOffsetMap, consumerRecord,
                         consumerRecord.topic() + "-" + consumerRecord.partition());
@@ -1117,6 +1122,7 @@ public class KafkaUtils {
         int i = 0;
         for (Object record : records) {
             ConsumerRecord consumerRecord = (ConsumerRecord) record;
+            boolean bound = true;
             try {
                 Object value = getValueWithIntendedType(valueDeserializer,
                         getReferredType(intendedType.getElementType()), (byte[]) (consumerRecord.value()),
@@ -1130,8 +1136,12 @@ public class KafkaUtils {
                 if (handleBError(consumer, (ConsumerRecord) record, autoSeek, bError, i == 0, observer, records)) {
                     break;
                 }
+                // Skipped: the record is not in the result, so it is not handed over
+                bound = false;
             }
-            handedOver.add(consumerRecord);
+            if (bound) {
+                handedOver.add(consumerRecord);
+            }
             if (autoCommit) {
                 updatePartitionOffsetMap(partitionOffsetMap, consumerRecord,
                         consumerRecord.topic() + "-" + consumerRecord.partition());

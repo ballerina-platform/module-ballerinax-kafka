@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 - Emit the standard `event_*` metrics alongside the existing `kafka_*` metrics
-- Propagate the trace context through record headers
+- Propagate the trace context through record headers. With tracing enabled, every sent record carries a `traceparent` header, and `tracestate` and `baggage` headers when present, so a consumer that compares headers exactly sees these extra keys
 - Add the standard event-integration tags to Kafka spans
 - Trace transaction commits and rollbacks
 - Link commits, transaction commits and rollbacks to the records they cover
