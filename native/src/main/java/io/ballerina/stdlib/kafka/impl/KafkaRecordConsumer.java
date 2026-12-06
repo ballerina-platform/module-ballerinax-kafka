@@ -23,6 +23,7 @@ import io.ballerina.stdlib.kafka.api.KafkaListener;
 import io.ballerina.stdlib.kafka.utils.KafkaConstants;
 import io.ballerina.stdlib.kafka.utils.KafkaUtils;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.KafkaException;
@@ -75,7 +76,12 @@ public class KafkaRecordConsumer {
         }
         List<String> topics = (List<String>) configParams.get(KafkaConstants.ALIAS_TOPICS.getValue());
         // Subscribe Kafka Consumer to given topics.
-        this.kafkaConsumer.subscribe(topics);
+        ConsumerRebalanceListener rebalanceListener = kafkaListener.getRebalanceListener(this.kafkaConsumer);
+        if (rebalanceListener == null) {
+            this.kafkaConsumer.subscribe(topics);
+        } else {
+            this.kafkaConsumer.subscribe(topics, rebalanceListener);
+        }
         this.kafkaListener = kafkaListener;
         if (configParams.get(KafkaConstants.ALIAS_POLLING_TIMEOUT.getValue()) != null) {
             this.pollingTimeout = Duration.ofMillis((Integer)
@@ -89,12 +95,14 @@ public class KafkaRecordConsumer {
     }
 
     private void poll() {
+        long startNanos = System.nanoTime();
+        ConsumerRecords recordsRetrieved = null;
         try {
-            ConsumerRecords recordsRetrieved = null;
             try {
                 // Make thread-safe as kafka does not support multiple thread access
                 if (!closed.get()) {
                     recordsRetrieved = this.kafkaConsumer.poll(this.pollingTimeout);
+                    this.kafkaListener.onPollCompleted(this.kafkaConsumer, recordsRetrieved, startNanos, null);
                 }
             } catch (WakeupException e) {
                 // Ignore exception if connection is closing.
@@ -108,6 +116,9 @@ public class KafkaRecordConsumer {
             }
             processRetrievedRecords(recordsRetrieved);
         } catch (KafkaException | IllegalStateException | IllegalArgumentException e) {
+            if (recordsRetrieved == null && !closed.get()) {
+                this.kafkaListener.onPollCompleted(this.kafkaConsumer, null, startNanos, e);
+            }
             this.kafkaListener.onError(e);
             // When un-recoverable exception is thrown we stop scheduling task to the executor.
             // Later at stopConsume() on KafkaRecordConsumer we close the consumer.
