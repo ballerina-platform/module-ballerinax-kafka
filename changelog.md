@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 - [When receiving a malformed messages Kafka listener execution stops](https://github.com/ballerina-platform/ballerina-library/issues/8403)
 - Reuse the Avro serializers of a `kafka:Producer` across sends instead of creating a schema registry client per record
+- Send the key and value as plain bytes when only the other one is configured with `SER_AVRO`, instead of dropping the key or stringifying the value
 
 ## [4.6.8] - 2026-11-05
 

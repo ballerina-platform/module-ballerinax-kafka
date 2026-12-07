@@ -129,17 +129,15 @@ public client isolated class Producer {
     }
 
     private isolated function getKeyValuePair(AnydataProducerRecord producerRecord) returns [byte[]?, byte[]]|Error {
-        // Only producing byte[] values is handled at the moment
         anydata anydataValue = producerRecord.value;
-        byte[] value = anydataValue.toString().toBytes();
-        byte[]? key = ();
         anydata anydataKey = producerRecord?.key;
+        byte[]? key;
+        byte[] value;
 
         Serializer? keySerializer = self.keySerializer;
-        Serializer? valueSerializer = self.valueSerializer;
-        boolean isKeyAvro = keySerializer is Serializer;
-        boolean isValueAvro = valueSerializer is Serializer;
-        if keySerializer is Serializer && anydataKey != () {
+        if anydataKey is () {
+            key = ();
+        } else if keySerializer is Serializer {
             do {
                 string? keySchema = self.keySchema.cloneReadOnly();
                 if keySchema is () {
@@ -149,7 +147,11 @@ public client isolated class Producer {
             } on fail error err {
                 return error Error(err.message());
             }
+        } else {
+            key = getByteValue(anydataKey);
         }
+
+        Serializer? valueSerializer = self.valueSerializer;
         if valueSerializer is Serializer {
             do {
                 string? valueSchema = self.valueSchema.cloneReadOnly();
@@ -160,10 +162,8 @@ public client isolated class Producer {
             } on fail error err {
                 return error Error(err.message());
             }
-        }
-        if !isKeyAvro && !isValueAvro {
+        } else {
             value = getByteValue(anydataValue);
-            key = anydataKey is () ? () : getByteValue(anydataKey);
         }
         return [key, value];
     }
