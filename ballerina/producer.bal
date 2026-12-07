@@ -30,6 +30,8 @@ public client isolated class Producer {
     private final anydata & readonly schemaRegistryConfig;
     private final string? keySchema;
     private final string? valueSchema;
+    private final Serializer? keySerializer;
+    private final Serializer? valueSerializer;
 
     private string connectorId = uuid:createType4AsString();
 
@@ -46,6 +48,14 @@ public client isolated class Producer {
         self.schemaRegistryConfig = config.schemaRegistryConfig.cloneReadOnly();
         self.keySchema = config?.keySchema;
         self.valueSchema = config?.valueSchema;
+        do {
+            self.keySerializer = self.keySerializerType == SER_AVRO
+                ? check new AvroSerializer(self.schemaRegistryConfig, self.keySchema ?: "") : ();
+            self.valueSerializer = self.valueSerializerType == SER_AVRO
+                ? check new AvroSerializer(self.schemaRegistryConfig, self.valueSchema ?: "") : ();
+        } on fail error err {
+            return error Error("Failed to initialize the serializers", err);
+        }
         check self.producerInit();
     }
 
@@ -125,28 +135,28 @@ public client isolated class Producer {
         byte[]? key = ();
         anydata anydataKey = producerRecord?.key;
 
-        boolean isKeyAvro = self.keySerializerType == SER_AVRO;
-        boolean isValueAvro = self.valueSerializerType == SER_AVRO;
-        if isKeyAvro && anydataKey != () {
+        Serializer? keySerializer = self.keySerializer;
+        Serializer? valueSerializer = self.valueSerializer;
+        boolean isKeyAvro = keySerializer is Serializer;
+        boolean isValueAvro = valueSerializer is Serializer;
+        if keySerializer is Serializer && anydataKey != () {
             do {
                 string? keySchema = self.keySchema.cloneReadOnly();
                 if keySchema is () {
                     return error Error("The field `keySchema` can't be empty for serializing keys in Avro format");
                 }
-                Serializer serializer = check new AvroSerializer(self.schemaRegistryConfig, keySchema);
-                key = check serializer.serialize(anydataKey, keySchema, "key-" + producerRecord.topic);
+                key = check keySerializer.serialize(anydataKey, keySchema, "key-" + producerRecord.topic);
             } on fail error err {
                 return error Error(err.message());
             }
         }
-        if isValueAvro {
+        if valueSerializer is Serializer {
             do {
                 string? valueSchema = self.valueSchema.cloneReadOnly();
                 if valueSchema is () {
                     return error Error("The field `valueSchema` can't be empty for serializing values in Avro format");
                 }
-                Serializer serializer = check new AvroSerializer(self.schemaRegistryConfig, valueSchema);
-                value = check serializer.serialize(anydataValue, valueSchema, "value-" + producerRecord.topic);
+                value = check valueSerializer.serialize(anydataValue, valueSchema, "value-" + producerRecord.topic);
             } on fail error err {
                 return error Error(err.message());
             }

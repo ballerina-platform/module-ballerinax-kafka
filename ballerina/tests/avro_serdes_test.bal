@@ -191,3 +191,21 @@ function testKeySerializationError() returns error? {
     error? result = producer->send({topic, key, value});
     test:assertTrue(result is error);
 }
+
+@test:Config {
+    enable: true,
+    groups: ["serdes", "error", "avro"]
+}
+function testProducerInitWithInvalidSchemaRegistryConfig() returns error? {
+    Producer|Error producer = new (DEFAULT_URL, {
+        valueSerializerType: SER_AVRO,
+        valueSchema: VALUE_SCHEMA,
+        schemaRegistryConfig: {
+            "url": "http://0.0.0.0:8081"
+        }
+    });
+    if producer !is Error {
+        test:assertFail("Expected an error when initializing the producer with an invalid schema registry config");
+    }
+    test:assertEquals(producer.message(), "Failed to initialize the serializers");
+}
