@@ -95,6 +95,34 @@ public class KafkaInflightRecordsTest {
     }
 
     @Test
+    public void testSeekInsideAnExtendedRunWithFewerRecordsThanItSpansRemovesTheRun() {
+        KafkaInflightRecords records = new KafkaInflightRecords();
+        long offset = 0;
+        for (int i = 0; i < LIMIT; i++) {
+            records.add(ORDERS_0, offset);
+            offset += 2;
+        }
+        long lastRunStart = offset - 2;
+        records.add(ORDERS_0, 1000 + offset);
+
+        // The run spans more offsets above the seek than it holds records, so all of them are released with it
+        Assert.assertEquals(records.release(ORDERS_0, lastRunStart + 1), 2);
+        Assert.assertEquals(records.size(ORDERS_0), LIMIT - 1);
+        Assert.assertEquals(records.runs(), LIMIT - 1);
+    }
+
+    @Test
+    public void testUntrackedPartitionHasNothingToSettleOrRelease() {
+        KafkaInflightRecords records = new KafkaInflightRecords();
+        records.add(ORDERS_0, 0);
+
+        Assert.assertEquals(records.settleBelow(ORDERS_1, 10), 0);
+        Assert.assertEquals(records.release(ORDERS_1, 0), 0);
+        Assert.assertEquals(records.size(), 1);
+        Assert.assertFalse(records.contains(ORDERS_1));
+    }
+
+    @Test
     public void testRemoveForgetsThePartition() {
         KafkaInflightRecords records = new KafkaInflightRecords();
         records.add(ORDERS_0, 0);
