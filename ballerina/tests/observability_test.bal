@@ -272,7 +272,7 @@ function testObservedClientConsumer() returns error? {
 }
 
 @test:Config {groups: [OBS_GROUP, OBS_SPAN_GROUP], dependsOn: [testObservedClientConsumer]}
-function testObservedClientSpans() {
+function testObservedClientSpans() returns error? {
     map<string> serverTags = {
         "module": "kafka",
         "protocol": "kafka",
@@ -301,7 +301,7 @@ function testObservedClientSpans() {
     int polled = 0;
     foreach mockextension:Span span in polls {
         test:assertTrue(obsHasTags(span.tags, serverTags), "server tags of " + span.tags.toString());
-        polled += checkpanic int:fromString(span.tags["event.batch_size"] ?: "0");
+        polled += check int:fromString(span.tags["event.batch_size"] ?: "0");
     }
     test:assertEquals(polled, 7);
 
@@ -457,7 +457,7 @@ function testObservedListener() returns error? {
 }
 
 @test:Config {groups: [OBS_GROUP, OBS_SPAN_GROUP], dependsOn: [testObservedListener]}
-function testObservedListenerSpans() {
+function testObservedListenerSpans() returns error? {
     mockextension:Span[] handlerSpans = obsSpans().filter(span => span.tags["consumer.group"] == OBS_LISTENER_GROUP
         && span.tags["handler.name"] == OBS_HANDLER);
     test:assertTrue(handlerSpans.length() >= 2, "no handler spans");
@@ -466,7 +466,7 @@ function testObservedListenerSpans() {
         test:assertEquals(span.tags["module"], "kafka");
         test:assertEquals(span.tags["type"], "listener");
         test:assertEquals(span.tags["destination.name"], OBS_LISTENER_TOPIC);
-        handled += checkpanic int:fromString(span.tags["event.batch_size"] ?: "0");
+        handled += check int:fromString(span.tags["event.batch_size"] ?: "0");
     }
     test:assertEquals(handled, 4);
 
