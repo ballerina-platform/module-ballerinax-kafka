@@ -22,6 +22,7 @@ import io.ballerina.runtime.api.Environment;
 import io.ballerina.runtime.api.values.BArray;
 import io.ballerina.runtime.api.values.BDecimal;
 import io.ballerina.runtime.api.values.BObject;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
 import io.ballerina.stdlib.kafka.observability.KafkaMetricsUtil;
 import io.ballerina.stdlib.kafka.observability.KafkaObservabilityConstants;
 import io.ballerina.stdlib.kafka.observability.KafkaTracingUtil;
@@ -33,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 
@@ -61,9 +63,14 @@ public class Commit {
     public static Object commit(Environment environment, BObject consumerObject) {
         KafkaTracingUtil.traceResourceInvocation(environment, consumerObject);
         KafkaConsumer kafkaConsumer = (KafkaConsumer) consumerObject.getNativeData(NATIVE_CONSUMER);
+        KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
+        observer.tagRuntimeCall(environment, null);
         try {
             synchronized (kafkaConsumer) {
                 kafkaConsumer.commitSync();
+                // Settled before releasing the consumer, so a poll cannot track records this commit did not cover
+                observer.committed(null);
+                KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, null);
             }
         } catch (KafkaException e) {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_COMMIT);
@@ -89,6 +96,10 @@ public class Commit {
         int defaultApiTimeout = getDefaultApiTimeout(consumerProperties);
         int apiTimeout = getIntFromBDecimal(duration, logger, ALIAS_DURATION);
         Map<TopicPartition, OffsetAndMetadata> partitionToMetadataMap = getPartitionToMetadataMap(offsets);
+        Map<TopicPartition, Long> committedOffsets = new HashMap<>();
+        partitionToMetadataMap.forEach((partition, metadata) -> committedOffsets.put(partition, metadata.offset()));
+        KafkaEventObserver observer = KafkaEventObserver.of(consumerObject);
+        observer.tagRuntimeCall(environment, null);
         try {
             synchronized (kafkaConsumer) {
                 // API timeout should given the priority over the default value
@@ -104,6 +115,8 @@ public class Commit {
             KafkaMetricsUtil.reportConsumerError(consumerObject, KafkaObservabilityConstants.ERROR_TYPE_COMMIT);
             return createKafkaError("Failed to commit the offset: " + e.getMessage());
         }
+        observer.committed(committedOffsets);
+        KafkaTracingUtil.traceCommit(environment, kafkaConsumer, observer, committedOffsets);
         return null;
     }
 

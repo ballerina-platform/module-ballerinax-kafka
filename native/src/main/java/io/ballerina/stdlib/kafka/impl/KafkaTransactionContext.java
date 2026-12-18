@@ -18,8 +18,15 @@
 
 package io.ballerina.stdlib.kafka.impl;
 
+import io.ballerina.runtime.observability.ObserverContext;
 import io.ballerina.runtime.transactions.BallerinaTransactionContext;
+import io.ballerina.stdlib.kafka.observability.KafkaEventObserver;
+import io.ballerina.stdlib.kafka.observability.KafkaSpanLink;
+import io.ballerina.stdlib.kafka.observability.KafkaTransactionTrace;
 import org.apache.kafka.clients.producer.KafkaProducer;
+
+import java.util.List;
+import java.util.function.Supplier;
 
 import javax.transaction.xa.XAResource;
 
@@ -29,9 +36,11 @@ import javax.transaction.xa.XAResource;
 public class KafkaTransactionContext implements BallerinaTransactionContext {
 
     private KafkaProducer kafkaProducer;
+    private final KafkaTransactionTrace trace;
 
-    public KafkaTransactionContext(KafkaProducer kafkaProducer) {
+    public KafkaTransactionContext(KafkaProducer kafkaProducer, Supplier<KafkaEventObserver> observer) {
         this.kafkaProducer = kafkaProducer;
+        this.trace = new KafkaTransactionTrace(observer);
         this.kafkaProducer.initTransactions();
     }
 
@@ -45,7 +54,13 @@ public class KafkaTransactionContext implements BallerinaTransactionContext {
     @Override
     public void commit() {
         // Kafka exception should be handled at the place where commit is called, as we should return an error there.
-        this.kafkaProducer.commitTransaction();
+        boolean failed = true;
+        try {
+            this.kafkaProducer.commitTransaction();
+            failed = false;
+        } finally {
+            trace.finish(true, failed);
+        }
     }
 
     /**
@@ -54,7 +69,19 @@ public class KafkaTransactionContext implements BallerinaTransactionContext {
     @Override
     public void rollback() {
         // Kafka exception should be handled at the place where rollback is called, as we should return an error there.
-        this.kafkaProducer.abortTransaction();
+        boolean failed = true;
+        try {
+            this.kafkaProducer.abortTransaction();
+            failed = false;
+        } finally {
+            trace.finish(false, failed);
+        }
+    }
+
+    public void addSpanLinks(ObserverContext sendContext, String topic, List<KafkaSpanLink> links) {
+        if (sendContext != null) {
+            trace.record(sendContext, topic, links);
+        }
     }
 
     /**

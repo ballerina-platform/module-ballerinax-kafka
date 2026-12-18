@@ -40,7 +40,7 @@ function testConsumerReadStringHeaders() returns error? {
     StringHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<string> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": "header1", "key2": "header3"});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": "header1", "key2": "header3"});
     check consumer->close();
 }
 
@@ -68,7 +68,7 @@ function testConsumerReadStringArrayHeaders() returns error? {
     StringArrayHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<string[]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": ["header1", "header2"], "key2": ["header3"]});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": ["header1", "header2"], "key2": ["header3"]});
     check consumer->close();
 }
 
@@ -96,7 +96,7 @@ function testConsumerReadByteHeaders() returns error? {
     ByteHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<byte[]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": "header1".toBytes(), "key2": "header3".toBytes()});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": "header1".toBytes(), "key2": "header3".toBytes()});
     check consumer->close();
 }
 
@@ -124,7 +124,7 @@ function testConsumerReadByteArrayHeaders() returns error? {
     ByteArrayHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<byte[][]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": ["header1".toBytes(), "header2".toBytes()], "key2": ["header3".toBytes()]});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": ["header1".toBytes(), "header2".toBytes()], "key2": ["header3".toBytes()]});
     check consumer->close();
 }
 
@@ -152,7 +152,7 @@ function testConsumerReadStringAndStringArrayHeaders() returns error? {
     StringAndStringArrayHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<string|string[]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": ["header1", "header2"], "key2": "header3"});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": ["header1", "header2"], "key2": "header3"});
     check consumer->close();
 }
 
@@ -180,7 +180,7 @@ function testConsumerReadStringAndByteArrayHeaders() returns error? {
     StringAndByteArrayHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<string|byte[]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": "header1".toBytes(), "key2": "header3"});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": "header1".toBytes(), "key2": "header3"});
     check consumer->close();
 }
 
@@ -208,7 +208,7 @@ function testConsumerReadByteAndStringArrayHeaders() returns error? {
     ByteAndStringArrayHeaderConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<string[]|byte[]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": ["header1", "header2"], "key2": "header3".toBytes()});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": ["header1", "header2"], "key2": "header3".toBytes()});
     check consumer->close();
 }
 
@@ -230,7 +230,7 @@ function testConsumerReadByteAndByteArrayHeaders() returns error? {
     BytesConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<byte[]|byte[][]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": ["header1".toBytes(), "header2".toBytes()], "key2": "header3".toBytes()});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": ["header1".toBytes(), "header2".toBytes()], "key2": "header3".toBytes()});
     check consumer->close();
 }
 
@@ -252,6 +252,17 @@ function testConsumerReadAllSupportedTypesHeaders() returns error? {
     AnydataConsumerRecord[] consumerRecords = check consumer->poll(5);
     test:assertEquals(consumerRecords.length(), 1);
     map<byte[]|byte[][]|string|string[]> receivedHeaders = consumerRecords[0].headers;
-    test:assertEquals(receivedHeaders, {"key1": ["header1".toBytes(), "header2".toBytes()], "key2": "header3".toBytes()});
+    test:assertEquals(withoutTraceContext(receivedHeaders), {"key1": ["header1".toBytes(), "header2".toBytes()], "key2": "header3".toBytes()});
     check consumer->close();
+}
+
+// A traced send adds the trace context headers, so they are left out of the comparison.
+isolated function withoutTraceContext(map<anydata> headers) returns map<anydata> {
+    map<anydata> received = {};
+    foreach [string, anydata] [key, value] in headers.entries() {
+        if key != "traceparent" && key != "tracestate" && key != "baggage" {
+            received[key] = value;
+        }
+    }
+    return received;
 }

@@ -75,6 +75,17 @@ public class KafkaObservabilityConstants {
     public static final String CONTEXT_PRODUCER = "producer";
     public static final String CONTEXT_CONSUMER = "consumer";
 
+    // Tracing
+    static final String TAG_EVENT_BATCH_SIZE = "event.batch_size";
+    static final String MODULE_ORG_NAME = "ballerinax/kafka";
+    static final String OBJECT_TRANSACTION = "Transaction";
+    static final String ACTION_COMMIT = "commit";
+    static final String ACTION_ROLLBACK = "rollback";
+    static final String OUTCOME_COMMITTED = "committed";
+    static final String OUTCOME_ROLLED_BACK = "rolled_back";
+    static final int MAX_SPAN_LINKS = 128;
+    static final int MAX_TRACKED_RECORDS = 10000;
+
     public static final String UNKNOWN = "unknown";
 
     private KafkaObservabilityConstants() {

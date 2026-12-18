@@ -21,17 +21,22 @@ package io.ballerina.stdlib.kafka.observability;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.observability.ObserveUtils;
 import io.ballerina.runtime.observability.metrics.DefaultMetricRegistry;
+import io.ballerina.runtime.observability.metrics.Gauge;
 import io.ballerina.runtime.observability.metrics.MetricId;
 import io.ballerina.runtime.observability.metrics.MetricRegistry;
+import io.ballerina.runtime.observability.metrics.StatisticConfig;
 import io.ballerina.stdlib.kafka.utils.KafkaUtils;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Set;
 
 /**
@@ -42,6 +47,83 @@ import java.util.Set;
 public class KafkaMetricsUtil {
 
     private static final MetricRegistry metricRegistry = DefaultMetricRegistry.getInstance();
+    private static final Logger log = LoggerFactory.getLogger(KafkaMetricsUtil.class);
+
+    // No module prefix: the module is a tag, so one query spans every event connector
+    private static final String[] METRIC_EVENTS = {
+            "event_total", "Events finishing each stage of their lifecycle"};
+    private static final String[] METRIC_EVENT_BYTES_TRANSFERRED = {
+            "event_bytes_transferred_total", "Total payload bytes moved"};
+    private static final String[] METRIC_DATABINDING_DURATION = {
+            "event_databinding_duration_seconds", "Time taken to bind received payloads to the handler's type"};
+    private static final String[] METRIC_INTERNAL_OPERATION_DURATION = {
+            "event_internal_operation_duration_seconds", "Time taken by calls the connector makes on its own"};
+    private static final String[] METRIC_INPROGRESS = {
+            "event_inprogress", "Events taken from the source but not yet finished"};
+    private static final String[] METRIC_LINKS_ACTIVE = {
+            "event_links_active", "Links to the Kafka broker that are currently up"};
+
+    private static final StatisticConfig DURATION_STATISTIC_CONFIG = StatisticConfig.builder()
+            .percentiles(0.5, 0.75, 0.9, 0.95, 0.99)
+            .expiry(Duration.ofMinutes(5))
+            .buckets(10)
+            .build();
+    // A gauge built with no statistic config is emitted as one series; the default config emits twelve
+    private static final StatisticConfig[] NO_STATISTICS = new StatisticConfig[0];
+
+    // Tag value for a key that does not apply, so every series of a metric has the same keys
+    public static final String NONE = "none";
+    public static final String OTHER_ERROR = "_OTHER";
+
+    public static final String MODULE_KAFKA = "kafka";
+    public static final String PROTOCOL_KAFKA = "kafka";
+    public static final String TYPE_CLIENT = "client";
+    public static final String TYPE_LISTENER = "listener";
+    public static final String DESTINATION_KIND_TOPIC = "topic";
+    public static final String EVENT_TYPE_MESSAGE = "message";
+    public static final String HANDLER_ON_CONSUMER_RECORD = "onConsumerRecord";
+
+    public static final String DIRECTION_INBOUND = "inbound";
+    public static final String DIRECTION_OUTBOUND = "outbound";
+
+    public static final String STAGE_RECEIVED = "received";
+    public static final String STAGE_PUBLISHED = "published";
+    public static final String STAGE_SETTLED = "settled";
+
+    public static final String OUTCOME_SUCCESS = "success";
+    public static final String OUTCOME_FAILURE = "failure";
+    public static final String OUTCOME_SKIPPED = "skipped";
+    public static final String OUTCOME_ACCEPTED = "accepted";
+    public static final String OUTCOME_RELEASED = "released";
+
+    public static final String REASON_VALIDATION_FAILED = "validation_failed";
+    public static final String REASON_COMMIT_FAILED = "commit_failed";
+    public static final String REASON_LOCK_LOST = "lock_lost";
+
+    public static final String INPROGRESS_BUFFERED = "buffered";
+    public static final String INPROGRESS_INFLIGHT = "inflight";
+
+    public static final String LINK_CONNECTION = "connection";
+
+    public static final String OPERATION_POLL = "poll";
+    public static final String OPERATION_COMMIT = "commit";
+
+    // Resolved once, on first use, and safely published by class initialisation
+    private static final class InstanceUrlHolder {
+        static final String VALUE = resolve();
+
+        private static String resolve() {
+            try {
+                return InetAddress.getLocalHost().getHostName();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+    }
+
+    public static String getInstanceUrl() {
+        return InstanceUrlHolder.VALUE;
+    }
 
     /**
      * Reports a new producer connection.
@@ -392,6 +474,143 @@ public class KafkaMetricsUtil {
         metricRegistry.gauge(new MetricId(
                 KafkaObservabilityConstants.CONNECTOR_NAME + "_" + name, desc, observerContext.getAllTags()))
                 .setValue(0);
+    }
+
+    /**
+     * Reports events finishing one lifecycle stage on {@code event_total}.
+     */
+    public static void reportEventStage(KafkaEventObserverContext observerContext, String stage, String outcome,
+                                        String reason, String handlerName, long count) {
+        if (!ObserveUtils.isMetricsEnabled() || count <= 0) {
+            return;
+        }
+        try {
+            observerContext.addTag(KafkaEventObserverContext.TAG_EVENT_STAGE, stage);
+            observerContext.addTag(KafkaEventObserverContext.TAG_EVENT_OUTCOME, outcome);
+            observerContext.addTag(KafkaEventObserverContext.TAG_EVENT_OUTCOME_REASON, reason != null ? reason : NONE);
+            observerContext.addTag(KafkaEventObserverContext.TAG_HANDLER_NAME,
+                    handlerName != null ? handlerName : NONE);
+            observerContext.addTag(KafkaEventObserverContext.TAG_EVENT_TYPE, EVENT_TYPE_MESSAGE);
+            // Kafka has no bulk-load phase
+            observerContext.addTag(KafkaEventObserverContext.TAG_EVENT_BACKFILL, NONE);
+            metricRegistry.counter(new MetricId(METRIC_EVENTS[0], METRIC_EVENTS[1], observerContext.getAllTags()))
+                    .increment(count);
+        } catch (Throwable t) {
+            log.debug("Failed to report event stage metric", t);
+        }
+    }
+
+    /**
+     * Reports payload bytes moved on {@code event_bytes_transferred_total}.
+     */
+    public static void reportBytesTransferred(KafkaEventObserverContext observerContext, String direction,
+                                              long bytes) {
+        if (!ObserveUtils.isMetricsEnabled() || bytes <= 0) {
+            return;
+        }
+        try {
+            observerContext.addTag(KafkaEventObserverContext.TAG_DIRECTION, direction);
+            metricRegistry.counter(new MetricId(METRIC_EVENT_BYTES_TRANSFERRED[0], METRIC_EVENT_BYTES_TRANSFERRED[1],
+                    observerContext.getAllTags())).increment(bytes);
+        } catch (Throwable t) {
+            log.debug("Failed to report bytes transferred metric", t);
+        }
+    }
+
+    /**
+     * Reports the time taken to bind received payloads before the handler runs.
+     */
+    public static void reportDatabindingDuration(KafkaEventObserverContext observerContext, String handlerName,
+                                                 String errorType, double durationSecs) {
+        if (!ObserveUtils.isMetricsEnabled()) {
+            return;
+        }
+        try {
+            observerContext.addTag(KafkaEventObserverContext.TAG_HANDLER_NAME, handlerName);
+            observerContext.addTag(KafkaEventObserverContext.TAG_ERROR_TYPE, errorType);
+            metricRegistry.gauge(new MetricId(METRIC_DATABINDING_DURATION[0], METRIC_DATABINDING_DURATION[1],
+                    observerContext.getAllTags()), DURATION_STATISTIC_CONFIG).setValue(durationSecs);
+        } catch (Throwable t) {
+            log.debug("Failed to report databinding duration metric", t);
+        }
+    }
+
+    /**
+     * Reports the time taken by a call the connector makes on its own, which the runtime does not time.
+     */
+    public static void reportInternalOperationDuration(KafkaEventObserverContext observerContext,
+                                                       String operationType, String errorType, double durationSecs) {
+        if (!ObserveUtils.isMetricsEnabled()) {
+            return;
+        }
+        try {
+            observerContext.addTag(KafkaEventObserverContext.TAG_OPERATION_TYPE, operationType);
+            observerContext.addTag(KafkaEventObserverContext.TAG_ERROR_TYPE, errorType);
+            metricRegistry.gauge(new MetricId(METRIC_INTERNAL_OPERATION_DURATION[0],
+                    METRIC_INTERNAL_OPERATION_DURATION[1], observerContext.getAllTags()), DURATION_STATISTIC_CONFIG)
+                    .setValue(durationSecs);
+        } catch (Throwable t) {
+            log.debug("Failed to report internal operation duration metric", t);
+        }
+    }
+
+    /**
+     * Changes {@code event_links_active} by {@code delta}. 0 registers the series, so a client that never
+     * connects reads 0.
+     */
+    public static void reportLinksActive(KafkaEventObserverContext observerContext, int delta) {
+        if (!ObserveUtils.isMetricsEnabled()) {
+            return;
+        }
+        try {
+            observerContext.addTag(KafkaEventObserverContext.TAG_LINK_KIND, LINK_CONNECTION);
+            // A connection is to the cluster, not to one topic
+            observerContext.addTag(KafkaEventObserverContext.TAG_DESTINATION_TEMPLATE, NONE);
+            Gauge gauge = metricRegistry.gauge(new MetricId(METRIC_LINKS_ACTIVE[0], METRIC_LINKS_ACTIVE[1],
+                    observerContext.getAllTags()), NO_STATISTICS);
+            if (delta > 0) {
+                gauge.increment();
+            } else if (delta < 0) {
+                gauge.decrement();
+            }
+        } catch (Throwable t) {
+            log.debug("Failed to report links active metric", t);
+        }
+    }
+
+    /**
+     * Sets {@code event_inprogress} for one partition.
+     */
+    public static void reportInProgress(KafkaEventObserverContext observerContext, String inprogressKind,
+                                        long count) {
+        if (!ObserveUtils.isMetricsEnabled()) {
+            return;
+        }
+        try {
+            metricRegistry.gauge(inProgressId(observerContext, inprogressKind), NO_STATISTICS).setValue(count);
+        } catch (Throwable t) {
+            log.debug("Failed to report in-progress metric", t);
+        }
+    }
+
+    /**
+     * Removes the {@code event_inprogress} series of a partition this consumer no longer owns.
+     */
+    public static void removeInProgress(KafkaEventObserverContext observerContext, String inprogressKind) {
+        if (!ObserveUtils.isMetricsEnabled()) {
+            return;
+        }
+        try {
+            metricRegistry.unregister(metricRegistry.gauge(inProgressId(observerContext, inprogressKind),
+                    NO_STATISTICS));
+        } catch (Throwable t) {
+            log.debug("Failed to remove in-progress metric", t);
+        }
+    }
+
+    private static MetricId inProgressId(KafkaEventObserverContext observerContext, String inprogressKind) {
+        observerContext.addTag(KafkaEventObserverContext.TAG_INPROGRESS_KIND, inprogressKind);
+        return new MetricId(METRIC_INPROGRESS[0], METRIC_INPROGRESS[1], observerContext.getAllTags());
     }
 
     private KafkaMetricsUtil() {
