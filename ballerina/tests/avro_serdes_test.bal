@@ -191,3 +191,87 @@ function testKeySerializationError() returns error? {
     error? result = producer->send({topic, key, value});
     test:assertTrue(result is error);
 }
+
+@test:Config {
+    enable: true,
+    groups: ["serdes", "error", "avro"]
+}
+function testProducerInitWithInvalidSchemaRegistryConfig() returns error? {
+    Producer|Error producer = new (DEFAULT_URL, {
+        valueSerializerType: SER_AVRO,
+        valueSchema: VALUE_SCHEMA,
+        schemaRegistryConfig: {
+            "url": "http://0.0.0.0:8081"
+        }
+    });
+    if producer !is Error {
+        test:assertFail("Expected an error when initializing the producer with an invalid schema registry config");
+    }
+    test:assertEquals(producer.message(), "Failed to initialize the serializers");
+}
+
+@test:Config {
+    enable: true,
+    groups: ["serdes", "avro"]
+}
+function testAvroValueWithByteArrayKey() returns error? {
+    string topic = "schema-registry-avro-value-bytes-key-test-topic";
+    kafkaTopics.push(topic);
+    Producer producer = check new (DEFAULT_URL, {
+        valueSerializerType: SER_AVRO,
+        valueSchema: VALUE_SCHEMA,
+        schemaRegistryConfig: {
+            "baseUrl": "http://0.0.0.0:8081"
+        }
+    });
+    check producer->send({topic, key: key.toBytes(), value});
+    check producer->'close();
+
+    Consumer consumer = check new (DEFAULT_URL, {
+        valueDeserializerType: DES_AVRO,
+        schemaRegistryConfig: {
+            "baseUrl": "http://0.0.0.0:8081"
+        },
+        topics: [topic],
+        offsetReset: OFFSET_RESET_EARLIEST,
+        groupId: "consumer-avro-value-bytes-key-test-group"
+    });
+    AnydataConsumerRecord[] consumerRecords = check consumer->poll(5);
+    check consumer->'close();
+    test:assertEquals(consumerRecords.length(), 1);
+    test:assertEquals(consumerRecords[0]?.key, key.toBytes());
+    test:assertEquals(consumerRecords[0].value, value);
+}
+
+@test:Config {
+    enable: true,
+    groups: ["serdes", "avro"]
+}
+function testAvroKeyWithByteArrayValue() returns error? {
+    string topic = "schema-registry-avro-key-bytes-value-test-topic";
+    kafkaTopics.push(topic);
+    Producer producer = check new (DEFAULT_URL, {
+        keySerializerType: SER_AVRO,
+        keySchema: KEY_SCHEMA,
+        schemaRegistryConfig: {
+            "baseUrl": "http://0.0.0.0:8081"
+        }
+    });
+    check producer->send({topic, key, value: value.toBytes()});
+    check producer->'close();
+
+    Consumer consumer = check new (DEFAULT_URL, {
+        keyDeserializerType: DES_AVRO,
+        schemaRegistryConfig: {
+            "baseUrl": "http://0.0.0.0:8081"
+        },
+        topics: [topic],
+        offsetReset: OFFSET_RESET_EARLIEST,
+        groupId: "consumer-avro-key-bytes-value-test-group"
+    });
+    AnydataConsumerRecord[] consumerRecords = check consumer->poll(5);
+    check consumer->'close();
+    test:assertEquals(consumerRecords.length(), 1);
+    test:assertEquals(consumerRecords[0]?.key, key);
+    test:assertEquals(consumerRecords[0].value, value.toBytes());
+}
